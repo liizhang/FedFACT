@@ -12,6 +12,7 @@ from sklearn.model_selection import train_test_split
 from sklearn.preprocessing import MinMaxScaler
 from time import localtime, strftime
 import time
+import pickle
 
 import numpy as np
 import torch
@@ -57,7 +58,7 @@ class Fair_Dataset(Dataset):
         unique_Y = np.unique(Y)
         df_YA = pd.DataFrame({'Y': Y.ravel(), 'A': A.ravel()})
 
-        print(Y.shape, A.shape)
+        # print(Y.shape, A.shape)
 
         info = pd.DataFrame(index=unique_A, columns=unique_Y)
         for a in unique_A:
@@ -72,6 +73,7 @@ def mkdir(*args: str) -> tuple:
     return args
 
 def get_data_info(train_data, val_data, test_data):
+
     train_num = sum(list(train_data['num_samples'].values()))
     val_num = sum(list(val_data['num_samples'].values()))
     test_num = sum(list(test_data['num_samples'].values()))
@@ -93,68 +95,75 @@ def get_data_info(train_data, val_data, test_data):
     Alabel = np.unique(np.hstack(Alabel))
 
     A_info = {i:0 for i in list(Alabel)}
+    Y_info = {i:0 for i in list(Ylabel)}
+    A_Y_info = {i:copy.deepcopy(Y_info) for i in list(Alabel)}
+    train_A_Y_info = copy.deepcopy(A_Y_info)
+    train_A_info = copy.deepcopy(A_info)
     val_A_info = copy.deepcopy(A_info)
-    val_Y1_A_info = copy.deepcopy(A_info)
-    val_Y0_A_info = copy.deepcopy(A_info)
+    test_A_info = copy.deepcopy(A_info)
 
-    Client_A_info = {client:{i:0 for i in list(Alabel)} for client in train_data['users']}
-    Client_A_Y1_info = copy.deepcopy(Client_A_info)
+    Client_A_info = {client:copy.deepcopy(A_info) for client in train_data['users']}
+    Client_A_Y_info = {client:copy.deepcopy(A_Y_info) for client in train_data['users']}
 
     train_client_A_info = copy.deepcopy(Client_A_info)
     val_client_A_info = copy.deepcopy(Client_A_info)
     test_client_A_info = copy.deepcopy(Client_A_info)
-    train_client_Y1_A_info = copy.deepcopy(Client_A_info)
-    val_client_Y1_A_info = copy.deepcopy(Client_A_info)
-    test_client_Y1_A_info = copy.deepcopy(Client_A_info)
-    train_client_Y0_A_info = copy.deepcopy(Client_A_info)
-    val_client_Y0_A_info = copy.deepcopy(Client_A_info)
-    test_client_Y0_A_info = copy.deepcopy(Client_A_info)
+    train_client_A_Y_info = copy.deepcopy(Client_A_Y_info)
+    val_client_A_Y_info = copy.deepcopy(Client_A_Y_info)
+    test_client_A_Y_info = copy.deepcopy(Client_A_Y_info)
 
-
-    for c in test_data['users']:
-        cdata = test_data['user_data'][c]
-        for i in list(Alabel):
-            A_info[i] += sum(cdata.A == i)
-            test_client_A_info[c][i] += sum(cdata.A == i)
-            test_client_Y1_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            test_client_Y0_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 0)) 
+    for k in test_data['users']:
+        cdata = test_data['user_data'][k]
+        for a in list(Alabel):
+            A_info[a] += sum(cdata.A == a)
+            test_A_info[a] += sum(cdata.A == a) 
+            Client_A_info[k][a] = sum(cdata.A == a) 
+            test_client_A_info[k][a] = sum(cdata.A == a)
+            for y in list(Ylabel):
+                A_Y_info[a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                Client_A_Y_info[k][a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                test_client_A_Y_info[k][a][y] = sum((cdata.A == a) * (cdata.Y == y))
     
-    for c in val_data['users']:
-        cdata = val_data['user_data'][c]
-        for i in list(Alabel):
-            A_info[i] += sum(cdata.A == i) 
-            val_A_info[i] += sum(cdata.A == i) 
-            val_Y1_A_info[i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            val_Y0_A_info[i] = sum((cdata.A == i) * (cdata.Y == 0)) 
-            val_client_A_info[c][i] += sum(cdata.A == i)
-            val_client_Y1_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            val_client_Y0_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 0)) 
+    for k in val_data['users']:
+        cdata = val_data['user_data'][k]
+        for a in list(Alabel):
+            A_info[a] += sum(cdata.A == a) 
+            val_A_info[a] += sum(cdata.A == a) 
+            Client_A_info[k][a] = sum(cdata.A == a) 
+            val_client_A_info[k][a] = sum(cdata.A == a)
+            for y in list(Ylabel):
+                A_Y_info[a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                Client_A_Y_info[k][a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                val_client_A_Y_info[k][a][y] = sum((cdata.A == a) * (cdata.Y == y))
             
-    for c in train_data['users']:
-        cdata = train_data['user_data'][c]
-        for i in list(Alabel):
-            A_info[i] += sum(cdata.A == i) 
-            train_client_A_info[c][i] += sum(cdata.A == i)
-            Client_A_info[c][i] = sum(cdata.A == i) 
-            Client_A_Y1_info[c][i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            train_client_Y1_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 1)) 
-            train_client_Y0_A_info[c][i] = sum((cdata.A == i) * (cdata.Y == 0)) 
+    for k in train_data['users']:
+        cdata = train_data['user_data'][k]
+        for a in list(Alabel):
+            A_info[a] += sum(cdata.A == a) 
+            train_A_info[a] += sum(cdata.A == a) 
+            Client_A_info[k][a] = sum(cdata.A == a) 
+            train_client_A_info[k][a] = sum(cdata.A == a)
+            for y in list(Ylabel):
+                A_Y_info[a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                train_A_Y_info[a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                Client_A_Y_info[k][a][y] += sum((cdata.A == a) * (cdata.Y == y))
+                train_client_A_Y_info[k][a][y] = sum((cdata.A == a) * (cdata.Y == y))
+            
 
     A_num = len(Alabel)
     Y_num = len(Ylabel)
 
     print(A_info[0])
 
-    return {'data_num':train_num + val_num + test_num,
+    return {'data_num':train_num + test_num,
             'train_num':train_num, 'val_num':val_num, 'test_num':test_num, 'Ylabel':Ylabel, 'Alabel':Alabel, 'A_num':A_num, 'Y_num':Y_num, 
             'train_samples': train_data['num_samples'], 'test_samples': test_data['num_samples'],'val_samples':val_data['num_samples'],
             'client_samples':[train_data['num_samples'][i] + test_data['num_samples'][i] + val_data['num_samples'][i] for i in train_data['users']], 
-            'A_info':A_info,
-            'val_A_info':val_A_info, 'val_Y1_A_info':val_Y1_A_info, 'val_Y0_A_info':val_Y0_A_info,
-            'Client_A_info':Client_A_info, 'Client_A_Y1_info':Client_A_Y1_info,
+            'A_info':A_info,'Y_info':Y_info, 'A_Y_info': A_Y_info,'train_A_Y_info':train_A_Y_info,
+            'train_A_info':train_A_info, 'val_A_info':val_A_info, 'test_A_info':test_A_info, 
+            'Client_A_info':Client_A_info, 'Client_A_Y_info': Client_A_Y_info,
             'train_client_A_info':train_client_A_info,'val_client_A_info':val_client_A_info,'test_client_A_info':test_client_A_info,
-            'train_client_Y1_A_info':train_client_Y1_A_info,'val_client_Y1_A_info':val_client_Y1_A_info,'test_client_Y1_A_info':test_client_Y1_A_info,
-            'train_client_Y0_A_info':train_client_Y0_A_info,'val_client_Y0_A_info':val_client_Y0_A_info,'test_client_Y0_A_info':test_client_Y0_A_info}
+            'train_client_A_Y_info': train_client_A_Y_info,'val_client_A_Y_info':val_client_A_Y_info,'test_client_A_Y_info':test_client_A_Y_info}
 
 def get_data(options):
     """ 
@@ -162,7 +171,7 @@ def get_data(options):
     """
 
     data_name = options['data'].lower()
-    data_settings = options['data_setting']
+    data_settings = options['data setting']
     data_settings.update({'num_users':options['num_users']})
     options.update(data_settings)
 
@@ -174,7 +183,7 @@ def get_data(options):
         elif data_settings['dirichlet']:
             train_path = "data/adult/raw_data/train.csv"
             test_path = "data/adult/raw_data/test.csv"
-            save_path = f"data/adult/split_data/num_users={data_settings['num_users']} sensitive_attr={data_settings['sensitive_attr']} dirichlet={data_settings['alpha']} by_sensitive={data_settings['by sensitive']}/"
+            save_path = f"data/adult/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
             options['data_save_path'] = save_path
             
             split_data_path = save_path + "split_data.json"
@@ -207,12 +216,85 @@ def get_data(options):
                 
                     train_data, val_data, test_data = read_data(split_data_path)
 
+        elif data_settings['dirichlet'] == False:
+            train_path = "data/adult/raw_data/train.csv"
+            test_path = "data/adult/raw_data/test.csv"
+            save_path = f"data/adult/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-heterogeneity/"
+            options['data_save_path'] = save_path
+            
+            split_data_path = save_path + "split_data.json"
+
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
+                train_data, val_data, test_data = read_data(split_data_path)
+                options['data_exist'] = 1
+            else:
+                mkdir(save_path)
+                adult_process()
+                df = pd.concat([pd.read_csv(train_path),pd.read_csv(test_path)], axis=0)
+                X, Y = df.drop('salary', axis=1).to_numpy().astype(np.float32),  df['salary'].to_numpy().astype(np.float32)
+                colname = df.drop('salary', axis=1).columns.tolist()
+                if data_settings['sensitive_attr'] == 'sex-race':
+                    X, A, Y = adult_get_sensitive_feature(X, colname, data_settings['sensitive_attr'], Y)
+                else:
+                    X, A = adult_get_sensitive_feature(X, colname, data_settings['sensitive_attr'])
+                partition = heterogene(X, Y, A, data_settings['num_users'])
+                split_data = split(partition, X, Y, A)
+                with open(split_data_path,'w') as outfile:
+                    json.dump(split_data, outfile)
+            
+                train_data, val_data, test_data = read_data(split_data_path)
+
     elif data_name == 'celeba':
+        sample_num = 20000
         if data_settings.get('generate', False) and data_settings.get('natural', False):
             celeba_generate()
         if data_settings['dirichlet']:
-            sample_num = 100000
-            save_path = f"data/celeba/split_data/sample_num={sample_num} num_users={data_settings['num_users']} sensitive_attr={data_settings['sensitive_attr']} dirichlet={data_settings['alpha']} by_sensitive={data_settings['by sensitive']}/"
+            save_path = f"data/celeba/split_data/sample_num={sample_num}-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
+            if options['fairness_type'] == 'subgroup':
+                 save_path = f"data/celeba/split_data/multiclass-sample_num={sample_num}-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
+            options['data_save_path'] = save_path
+            split_train_path = save_path + "train.npy"
+            split_test_path = save_path + "test.npy"
+            split_data_path = save_path + "split_data.npy"
+
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
+                train_data, val_data, test_data = read_data(split_data_path, name='celeba')
+                options['data_exist'] = 1
+                print('celeba data processed.')
+            else:
+                mkdir(save_path)
+                if data_settings['sensitive_attr'] == 'sex':
+                    sensitive_attr = 'Male'
+                elif data_settings['sensitive_attr'] == 'age':
+                    sensitive_attr = 'Young'
+                elif data_settings['sensitive_attr'] == 'sex-race':
+                    sensitive_attr = ['Male', 'Pale_Skin']
+                elif data_settings['sensitive_attr'] == 'race':
+                    sensitive_attr = 'Pale_Skin'
+
+                if options['fairness_type'] == 'groupwise':
+                    X, Y, A = celeba_data_processing(sensitive_attr, sample_num, multiclass=False)
+                elif options['fairness_type'] == 'subgroup':
+                    X, Y, A = celeba_data_processing(sensitive_attr, sample_num, multiclass=True)
+
+                if data_settings.get('by sensitive', False):
+                    partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
+                    split_data = celeba_split(partition['data_indices'], X, Y, A)
+                    
+                    # del X, Y, A
+                    # np.save(split_data_path, split_data)
+
+                else:
+                    partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
+                    split_data = celeba_split(partition['data_indices'], X, Y, A)
+                    # del X, Y, A
+                    # np.save(split_data_path, split_data)
+
+                train_data, val_data, test_data = celeba_read_data(split_data, name='celeba')
+                print('celeba data processed.')
+
+        elif data_settings['dirichlet']==False:
+            save_path = f"data/celeba/split_data/sample_num={sample_num}-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-heter/"
             options['data_save_path'] = save_path
             split_train_path = save_path + "train.npy"
             split_test_path = save_path + "test.npy"
@@ -234,49 +316,70 @@ def get_data(options):
                     sensitive_attr = 'Pale_Skin'
                 X, Y, A = celeba_data_processing(sensitive_attr, sample_num)
 
-                if data_settings.get('by sensitive', False):
-                    partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
-                    split_data = celeba_split(partition['data_indices'], X, Y, A)
+                partition = heterogene(X, A,Y, data_settings['num_users'])
+                split_data = celeba_split(partition, X, Y, A)
                     # del X, Y, A
                     # np.save(split_data_path, split_data)
-
-                else:
-                    partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
-                    split_data = celeba_split(partition['data_indices'], X, Y, A)
                     # del X, Y, A
                     # np.save(split_data_path, split_data)
 
                 train_data, val_data, test_data = celeba_read_data(split_data, name='celeba')
                 print('celeba data processed.')
         
+        
 
     elif data_name == 'compas':
-        save_path = f"data/compas/split_data/num_users={data_settings['num_users']} sensitive_attr={data_settings['sensitive_attr']} dirichlet={data_settings['alpha']} by_sensitive={data_settings['by sensitive']}/"
-        options['data_save_path'] = save_path
-        split_train_path = save_path + "train.json"
-        split_test_path = save_path + "test.json"
-        split_data_path = save_path + "split_data.json"
-        print("use compas.")
-
-        if os.path.exists(split_data_path) and not data_settings.get('generate',False):
-            train_data, val_data, test_data = read_data(split_data_path)
-            options['data_exist'] = 1
-        else:
-            mkdir(save_path)
-            X, Y, A = compas_1_data_processing(data_settings['sensitive_attr'])
+        if data_settings['dirichlet']:
+            save_path = f"data/compas/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
             
-            if data_settings.get('by sensitive', False):
-                partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
-                split_data = split(partition['data_indices'], X, Y, A)
+            options['data_save_path'] = save_path
+            split_train_path = save_path + "train.json"
+            split_test_path = save_path + "test.json"
+            split_data_path = save_path + "split_data.json"
+            print("use compas.")
 
-                with open(split_data_path,'w') as outfile:
-                        json.dump(split_data, outfile)
-            
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
                 train_data, val_data, test_data = read_data(split_data_path)
-
+                options['data_exist'] = 1
             else:
-                partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
-                split_data = split(partition['data_indices'], X, Y, A)
+                mkdir(save_path)
+                X, Y, A = compas_1_data_processing(data_settings['sensitive_attr'])
+                
+                if data_settings.get('by sensitive', False):
+                    partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path,'w') as outfile:
+                            json.dump(split_data, outfile)
+                
+                    train_data, val_data, test_data = read_data(split_data_path)
+
+                else:
+                    partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path,'w') as outfile:
+                            json.dump(split_data, outfile)
+                
+                    train_data, val_data, test_data = read_data(split_data_path)
+
+        elif data_settings['dirichlet']==False:
+            save_path = f"data/compas/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-hetero/"
+            options['data_save_path'] = save_path
+            split_train_path = save_path + "train.json"
+            split_test_path = save_path + "test.json"
+            split_data_path = save_path + "split_data.json"
+        
+
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
+                train_data, val_data, test_data = read_data(split_data_path)
+                options['data_exist'] = 1
+            else:
+                mkdir(save_path)
+                X, Y, A = compas_1_data_processing(data_settings['sensitive_attr'])
+                
+                partition = heterogene(X, A, Y, data_settings['num_users'])
+                split_data = split(partition, X, Y, A)
 
                 with open(split_data_path,'w') as outfile:
                         json.dump(split_data, outfile)
@@ -284,40 +387,106 @@ def get_data(options):
                 train_data, val_data, test_data = read_data(split_data_path)
     
     elif data_name == 'enem':
-        save_path = f"data/enem/split_data/num_users={data_settings['num_users']} sensitive_attr={data_settings['sensitive_attr']} dirichlet={data_settings['alpha']} by_sensitive={data_settings['by sensitive']}/"
-        options['data_save_path'] = save_path
-        split_train_path = save_path + "train.json"
-        split_test_path = save_path + "test.json"
-        split_data_path = save_path + "split_data.json"
-        print("use enem.")
+        if data_settings['dirichlet']:
+            save_path = f"data/enem/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
+            if options['fairness_type'] == 'subgroup':
+                save_path = f"data/enem/split_data/multiclass-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
+            options['data_save_path'] = save_path
+            split_data_path = save_path + "split_data.pkl"
+            print("use enem.")
 
-        if os.path.exists(split_data_path) and not data_settings.get('generate',False):
-            train_data, val_data, test_data = read_data(split_data_path)
-            options['data_exist'] = 1
-        else:
-            mkdir(save_path)
-            X, Y, A = enem_process(data_settings['sensitive_attr'])
-            
-            if data_settings.get('by sensitive', False):
-                partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
-                split_data = split(partition['data_indices'], X, Y, A)
-
-                with open(split_data_path,'w') as outfile:
-                        json.dump(split_data, outfile)
-            
-                train_data, val_data, test_data = read_data(split_data_path)
-
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
+                train_data, val_data, test_data = read_data(split_data_path, data_name)
+                options['data_exist'] = 1
             else:
-                partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
-                split_data = split(partition['data_indices'], X, Y, A)
+                mkdir(save_path)
+                if options['fairness_type'] == 'groupwise':
+                    X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=2)
+                elif options['fairness_type'] == 'subgroup':
+                    X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=5)
+                
+                if data_settings.get('by sensitive', False):
+                    partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path, 'wb') as f:
+                        pickle.dump(split_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+
+                    # with open(split_data_path,'w') as outfile:
+                    #     json.dump(split_data, outfile)
+            
+                else:
+                    partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path, 'wb') as f:
+                        pickle.dump(split_data, f, protocol=pickle.HIGHEST_PROTOCOL)
+                
+                train_data, val_data, test_data = read_data(split_data_path, data_name)
+
+
+        if data_settings['dirichlet']==False:
+            save_path = f"data/enem/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-heterogene/"
+            options['data_save_path'] = save_path
+            split_train_path = save_path + "train.json"
+            split_test_path = save_path + "test.json"
+            split_data_path = save_path + "split_data.json"
+            print("use enem.")
+
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
+                train_data, val_data, test_data = read_data(split_data_path)
+                options['data_exist'] = 1
+            else:
+                mkdir(save_path)
+                if options['fairness_type'] == 'groupwise':
+                    X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=2)
+                elif options['fairness_type'] == 'subgroup':
+                    raise ValueError(f'Heterogene partition not support multiclass!')
+                
+                partition= heterogene(X, A, Y, data_settings['num_users'])
+                split_data = split(partition, X, Y, A)
 
                 with open(split_data_path,'w') as outfile:
                         json.dump(split_data, outfile)
             
+                train_data, val_data, test_data = read_data(split_data_path, data_name)
+    
+    elif data_name == 'acs':
+        if data_settings['dirichlet']:
+            save_path = f"data/acsincome/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
+            options['data_save_path'] = save_path
+            split_train_path = save_path + "train.json"
+            split_test_path = save_path + "test.json"
+            split_data_path = save_path + "split_data.json"
+
+            if os.path.exists(split_data_path) and not data_settings.get('generate',False):
                 train_data, val_data, test_data = read_data(split_data_path)
+                options['data_exist'] = 1
+            else:
+                mkdir(save_path)
+                X, Y, label_names, A, A_names = acsincome_process(2,data_settings['sensitive_attr'])
+                
+                if data_settings.get('by sensitive', False):
+                    partition, stats = dirichlet(X, A, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path,'w') as outfile:
+                            json.dump(split_data, outfile)
+                
+                    train_data, val_data, test_data = read_data(split_data_path)
+
+                else:
+                    partition, stats = dirichlet(X, Y, data_settings['num_users'], data_settings['alpha'])
+                    split_data = split(partition['data_indices'], X, Y, A)
+
+                    with open(split_data_path,'w') as outfile:
+                            json.dump(split_data, outfile)
+                
+                    train_data, val_data, test_data = read_data(split_data_path)
+
 
     elif data_name == 'synth':
-        save_path = f"data/synth/split_data/num_users={data_settings['num_users']} sensitive_attr={data_settings['sensitive_attr']} dirichlet={data_settings['alpha']} by_sensitive={data_settings['by sensitive']}/"
+        save_path = f"data/synth/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
         options['data_save_path'] = save_path
         split_train_path = save_path + "train.json"
         split_test_path = save_path + "test.json"
@@ -326,7 +495,7 @@ def get_data(options):
 
         mkdir(save_path)
         from .synth_data import synth_process
-        data_num = options['data_setting'].get('data_num', 5000)
+        data_num = options['data setting'].get('data_num', 5000)
         client_data = synth_process(data_num)
 
         split_train = {'users': [], 'user_data':{}, 'num_samples':{}}
@@ -367,7 +536,8 @@ def get_data(options):
 
 
 
-def enem_process(sensitive_attr):
+def enem_process(sensitive_attr, n_classes=2):
+    path_data = '' # change to your path
     enem_path = 'data/enem/raw_data/microdados_enem_2020/DADOS/' #changed to 2020
     enem_file = 'MICRODADOS_ENEM_2020.csv' #changed for 2020
     label = ['NU_NOTA_CH'] ## Labels could be: NU_NOTA_CH=human science, NU_NOTA_LC=languages&codes, NU_NOTA_MT=math, NU_NOTA_CN=natural science
@@ -376,15 +546,22 @@ def enem_process(sensitive_attr):
     domestic_vars = ['SG_UF_PROVA', 'TP_FAIXA_ETARIA'] #changed for 2020
     all_vars = label+group_attribute+question_vars+domestic_vars
 
-    n_sample = 1400000
-    n_classes = 2
+    n_sample = 50000
 
-    fname = 'data/enem/processed_data/enem-'+str(n_sample)+'-20.pkl'
+    if n_classes == 2:
+        n_groups = 2
+        multigroup = False
+    elif n_classes == 5:
+        n_groups = 5
+        multigroup = True
+    
+    fname = path_data + 'data/enem/processed_data/enem-'+str(n_classes) + '-g' + str(n_groups) + '-' + str(n_sample) + '-20.pkl'
+
     if os.path.isfile(fname):
         df = pd.read_pickle(fname)
     else:
         # df = load_enem(enem_path, enem_file, all_vars, label, n_sample)
-        df = load_enem(enem_path, enem_file, all_vars, label, n_sample, n_classes, multigroup=False)
+        df = load_enem(path_data + enem_path, enem_file, all_vars, label, n_sample, n_classes, multigroup=multigroup)
         df.to_pickle(fname)
 
     df['gradebin'] = df['gradebin'].astype(int)
@@ -497,7 +674,9 @@ def load_enem(file_path, filename, features, grade_attribute, n_sample, n_classe
     return df
 
 def construct_race(df, protected_attribute):
-    race_dict = {'Branca': 1, 'Preta': 2, 'Parda': 3, 'Amarela': 4, 'Indigena': 5} # changed to match ENEM 2020 numbering
+    # race_dict = {'Branca': 0, 'Preta': 1, 'Parda': 2, 'Amarela': 3, 'Indigena': 4} 
+    race_dict = {'Branca': 0, 'Preta': 1, 'Parda': 2, 'Amarela': 3}
+    # changed to match ENEM 2020 numbering
     return df[protected_attribute].map(race_dict)
 
 def construct_grade(df, grade_attribute, n):
@@ -517,8 +696,12 @@ def adult_process():
                 'native-country', 'salary']
     label_name = 'salary'
 
-    adult = process_adult_csv('D:/code/fed fairness/FedFairPost_2/data/adult/raw_data/adult.data', label_name, ' >50K', sensitive_attributes, [' Female'], categorical_attributes, continuous_attributes, features_to_keep, na_values = [], header = None, columns = features_to_keep)
-    test = process_adult_csv('D:/code/fed fairness/FedFairPost_2/data/adult/raw_data/adult.test', label_name, ' >50K.', sensitive_attributes, [' Female'], categorical_attributes, continuous_attributes, features_to_keep, na_values = [], header = None, columns = features_to_keep) # the distribution is very different from training distribution
+    path_data = '' # change to your path
+    path_adult = 'data/adult/raw_data/adult.data'
+    path_test = 'data/adult/raw_data/adult.test'
+
+    adult = process_adult_csv(path_data + path_adult, label_name, ' >50K', sensitive_attributes, [' Female'], categorical_attributes, continuous_attributes, features_to_keep, na_values = [], header = None, columns = features_to_keep)
+    test = process_adult_csv(path_data +path_test, label_name, ' >50K.', sensitive_attributes, [' Female'], categorical_attributes, continuous_attributes, features_to_keep, na_values = [], header = None, columns = features_to_keep) # the distribution is very different from training distribution
     test['native-country_ Holand-Netherlands'] = 0
     test = test[adult.columns]
 
@@ -697,10 +880,10 @@ def compas_1_data_processing(sensitive='sex-race'):
 
     return X_compas, y_compas,  A_compas
 
-def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file="processed_data.mmap"):
+def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file="processed_data.mmap", multiclass=False):
 
     path = os.path.join('data','celeba', 'processed_data')
-    file_name = os.path.join(path,f'num={sample_num}_celeba.npy')
+    file_name = os.path.join(path,f'num={sample_num}_multiclass={multiclass}_celeba.npy')
     if os.path.exists(file_name):
         loaded_data = np.load(file_name, allow_pickle=True).item()
         X = loaded_data['X']
@@ -709,16 +892,21 @@ def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file=
     else:
         if not os.path.exists(path):
             mkdir(path)
-        f_identities = open(os.path.join('data', 'celeba', 'raw_data', 'identity_CelebA.txt'), 'r')
+
+        path_data = '' # change to your path
+
+        f_identities = open(os.path.join(path_data,'data', 'celeba', 'raw_data', 'identity_CelebA.txt'), 'r')
         identities = f_identities.read().split('\n')
 
-        f_attributes = open(os.path.join('data', 'celeba', 'raw_data', 'list_attr_celeba.txt'), 'r')
+        f_attributes = open(os.path.join(path_data, 'data', 'celeba', 'raw_data', 'list_attr_celeba.txt'), 'r')
         attributes = f_attributes.read().split('\n')
 
         tar = 'Smiling'
+        other_tar = 'Big_Nose'
         sen_attr = sensitive_attr
 
         target_idx = attributes[1].split().index(tar)
+        other_idx  = attributes[1].split().index(other_tar)
         if isinstance(sen_attr, list):
             assert len(sen_attr) == 2
             sen_idx = [attributes[1].split().index(sen) for sen in sen_attr]
@@ -733,6 +921,7 @@ def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file=
                 continue
             image_id = info[0]
             tar_img = (int(info[1:][target_idx]) + 1) / 2
+            other_img_val = (int(info[1:][other_idx])  + 1) / 2
             if isinstance(sen_attr, list):
                 sen_img1 = (int(info[1:][sen_idx[0]]) + 1) / 2
                 sen_img2 = (int(info[1:][sen_idx[1]]) + 1) / 2
@@ -740,18 +929,21 @@ def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file=
             elif isinstance(sen_attr, str):
                 sen_img = (int(info[1:][sen_idx]) + 1) / 2
 
-            image[image_id] = tar_img, sen_img
+            # image[image_id] = tar_img, sen_img
+            image[image_id] = (tar_img, sen_img, other_img_val)
 
-        images_path = Path(os.path.join('data', 'celeba', 'raw_data', 'img_align_celeba'))
+        images_path = Path(os.path.join(path_data,'data', 'celeba', 'raw_data', 'img_align_celeba'))
         images_list = list(images_path.glob('*.jpg'))
         images_list_str = [str(x) for x in images_list]
         images_ids = random.sample(images_list_str, sample_num)
 
         sample_target = []
         sample_sensitive = []
+        sample_other_target = []
         for path in images_ids:
             sample_target.append(image[path[-10:]][0])
             sample_sensitive.append(image[path[-10:]][1])
+            sample_other_target.append(image[path[-10:]][2])
 
         transform = transforms.Compose([
             transforms.CenterCrop((178, 178)), 
@@ -769,6 +961,7 @@ def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file=
             batch_ids = images_ids[i:i+batch_size]
             sample_target_batch = [image[path[-10:]][0] for path in batch_ids]
             sample_sensitive_batch = [image[path[-10:]][1] for path in batch_ids]
+            sample_other_target_batch = [image[path[-10:]][2] for path in batch_ids]
 
             mp_img_loader = multiprocess_img_load(batch_ids, transform)
             batch_X = mp_img_loader.get_imgs().astype(np.float32)
@@ -776,18 +969,41 @@ def celeba_data_processing(sensitive_attr, sample_num, batch_size=32, mmap_file=
             X[i:i+len(batch_X)] = batch_X
             sample_target[i:i+len(batch_X)] = sample_target_batch
             sample_sensitive[i:i+len(batch_X)] = sample_sensitive_batch
+            sample_other_target[i:i+len(batch_X)] = sample_other_target_batch
 
         print(X.shape)
         print(type(X))
         print(np.max(X),np.min(X))
 
-        print('end.')
         Y, A = np.array(sample_target,dtype=np.float16), np.array(sample_sensitive, dtype=np.float16)
+
+        if multiclass:
+            other_target = np.array(sample_other_target,dtype=np.float16)
+            Y = Y * 2 + other_target
+        print('end.')
 
         data_dict = {'X': X, 'Y': Y, 'A': A}
         np.save(file_name, data_dict)
         X.flush()
-        os.remove(mmap_file)  # delete memmap 
+        del X
+        time.sleep(1)
+        # os.remove(mmap_file)  # delete memmap 
+
+
+        loaded_data = np.load(file_name, allow_pickle=True).item()
+        X = loaded_data['X']
+        Y = loaded_data['Y']
+        A = loaded_data['A']
+
+    Y, A = Y.reshape(-1,1), A.reshape(-1,1)
+    # 打印形状
+    print("Y shape:", Y.shape)
+
+    # 统计各个值（类别）的出现次数
+    unique, counts = np.unique(Y, return_counts=True)
+    print("Value counts:", dict(zip(unique, counts)))
+
+    
     return X, Y, A
 
 
@@ -1031,7 +1247,7 @@ def adult_get_sensitive_feature(X, colname, sensitive, Y=None):
     if sensitive == "race":
         attr = 'race_ White'
         attr_idx = colname.index(attr)
-        A = np.array(X[:,attr_idx])  
+        A = np.array(X[:,attr_idx])
         # print(np.unique(A))
         del_idx = [colname.index(attr) for attr in race_attr]
         X = np.delete(X, del_idx, axis = 1)
@@ -1069,6 +1285,9 @@ def read_data(path, name=None, sensitive_process=None):
 
     if name == 'celeba':
         data_split = np.load(path, allow_pickle=True).item()
+    elif name == 'enem':
+        with open(path, 'rb') as f:
+            data_split = pickle.load(f)
     else:
         with open(path, 'rb') as file:
             data_split = json.load(file)
@@ -1086,7 +1305,7 @@ def read_data(path, name=None, sensitive_process=None):
 
         n = np.arange(X.shape[0])
         indices = np.random.permutation(n)
-        train_index, val_index, test_index = indices[:int(len(n)*0.7)], indices[int(len(n)*0):int(len(n)*0.7)], indices[int(len(n)*0.7):]
+        train_index, val_index, test_index = indices[:int(len(n)*0.6)], indices[:int(len(n)*0.6)], indices[int(len(n)*0.6):int(len(n)*1)]
         split_train['user_data'][client] = Fair_Dataset(X[train_index,:], Y[train_index,:], A[train_index,:])
         split_val['user_data'][client] = Fair_Dataset(X[val_index,:], Y[val_index,:], A[val_index,:])
         split_test['user_data'][client] = Fair_Dataset(X[test_index,:], Y[test_index,:], A[test_index,:])
@@ -1115,7 +1334,7 @@ def celeba_read_data(data_split, name=None, sensitive_process=None):
 
         n = np.arange(X.shape[0])
         indices = np.random.permutation(n)
-        train_index, val_index, test_index = indices[:int(len(n)*0.7)], indices[int(len(n)*0):int(len(n)*0.7)], indices[int(len(n)*0.4):]
+        train_index, val_index, test_index = indices[:int(len(n)*0.6)], indices[:int(len(n)*0.6)], indices[int(len(n)*0.6):]
         split_train['user_data'][client] = Fair_Dataset(X[train_index,:], Y[train_index,:], A[train_index,:])
         split_val['user_data'][client] = Fair_Dataset(X[val_index,:], Y[val_index,:], A[val_index,:])
         split_test['user_data'][client] = Fair_Dataset(X[test_index,:], Y[test_index,:], A[test_index,:])
@@ -1125,3 +1344,166 @@ def celeba_read_data(data_split, name=None, sensitive_process=None):
         split_test['num_samples'][client] = len(test_index)
     
     return split_train,split_val,split_test
+
+
+def acsincome_process(n_classes=2, sensitive_attr='sex', remove_sensitive_attr=True):
+
+    if sensitive_attr == 'sex':
+        sensitive_attr = 'SEX' 
+    elif sensitive_attr == 'race':
+        sensitive_attr = 'RAC1P' 
+
+    from fairlearn.datasets import fetch_acs_income
+    target = 'PINCP'
+    features = [
+        'AGEP', 'COW', 'SCHL', 'MAR', 'OCCP', 'POBP', 'RELP', 'WKHP', 'SEX',
+        'RAC1P'
+    ]
+    categories = {
+        "COW": {
+            1.0: ("Employee of a private for-profit company or"
+                "business, or of an individual, for wages,"
+                "salary, or commissions"),
+            2.0: ("Employee of a private not-for-profit, tax-exempt,"
+                "or charitable organization"),
+            3.0:
+                "Local government employee (city, county, etc.)",
+            4.0:
+                "State government employee",
+            5.0:
+                "Federal government employee",
+            6.0: ("Self-employed in own not incorporated business,"
+                "professional practice, or farm"),
+            7.0: ("Self-employed in own incorporated business,"
+                "professional practice or farm"),
+            8.0:
+                "Working without pay in family business or farm",
+            9.0:
+                "Unemployed and last worked 5 years ago or earlier or never worked",
+        },
+        "SCHL": {
+            1.0: "No schooling completed",
+            2.0: "Nursery school, preschool",
+            3.0: "Kindergarten",
+            4.0: "Grade 1",
+            5.0: "Grade 2",
+            6.0: "Grade 3",
+            7.0: "Grade 4",
+            8.0: "Grade 5",
+            9.0: "Grade 6",
+            10.0: "Grade 7",
+            11.0: "Grade 8",
+            12.0: "Grade 9",
+            13.0: "Grade 10",
+            14.0: "Grade 11",
+            15.0: "12th grade - no diploma",
+            16.0: "Regular high school diploma",
+            17.0: "GED or alternative credential",
+            18.0: "Some college, but less than 1 year",
+            19.0: "1 or more years of college credit, no degree",
+            20.0: "Associate's degree",
+            21.0: "Bachelor's degree",
+            22.0: "Master's degree",
+            23.0: "Professional degree beyond a bachelor's degree",
+            24.0: "Doctorate degree",
+        },
+        "MAR": {
+            1.0: "Married",
+            2.0: "Widowed",
+            3.0: "Divorced",
+            4.0: "Separated",
+            5.0: "Never married or under 15 years old",
+        },
+        "SEX": {
+            1.0: "Male",
+            2.0: "Female"
+        },
+        "RAC1P": {
+            1.0: "White alone",
+            2.0: "Black or African American alone",
+            3.0: "American Indian alone",
+            4.0: "Alaska Native alone",
+            5.0: ("American Indian and Alaska Native tribes specified;"
+                "or American Indian or Alaska Native,"
+                "not specified and no other"),
+            6.0: "Asian alone",
+            7.0: "Native Hawaiian and Other Pacific Islander alone",
+            8.0: "Some Other Race alone",
+            9.0: "Two or More Races",
+        },
+    }
+
+    # Download or load the dataset
+    csv_path = 'data/acsincome/raw_data/acs_income.csv'
+    if os.path.exists(csv_path):
+        print(f"Found existing file: {csv_path}. Loading from disk...")
+        df = pd.read_csv(csv_path)
+    else:
+        print(f"{csv_path} not found. Downloading ACSIncome dataset...")
+        # return pandas DataFrame
+        X, y = fetch_acs_income(as_frame=True, return_X_y=True)
+        df = X.copy()
+        df["PINCP"] = y
+        df.to_csv(csv_path, index=False)
+        print(f"Downloaded and saved to {csv_path}.")
+    print(f"Dataset shape: {df.shape} (rows, columns)")
+
+    # df = df.to_numpy(dtype=np.float32)
+
+    if n_classes == 2:
+        label_names = ["<=50K", ">50K"]
+        target_transform = lambda x: (x > 50000).astype(int)
+
+    else:
+        # Compute empirical CDF of PINCP
+        x = np.sort(df[target])
+        y = np.arange(len(x)) / float(len(x))
+
+        # Partition into bins containing roughly the same number of samples
+        partitions = np.array([
+            x[np.argmax(y >= q)] for q in np.arange(1 / n_classes, 1, 1 / n_classes)
+        ] + [np.inf])
+
+        label_names = [f'[0, {partitions[0]})'] + [
+            f'[{partitions[i]}, {partitions[i+1]})'
+            for i in range(len(partitions) - 1)
+        ]
+        target_transform = lambda x: np.argmax(
+            np.array(x)[:, None] < partitions[None, :], axis=1)
+
+    if sensitive_attr == 'RAC1P':
+        # Combine RAC1P categories 3, 4, 5, and 6, 7, and 8, 9 into new categories
+        # 10, 11, and 12 respectively, due to small sample size in some groups.
+        # This is also consistent with the UCI Adult dataset.
+        categories['RAC1P'][10.0] = "American Indian or Alaska Native alone"
+        categories['RAC1P'][
+            11.0] = "Asian, Native Hawaiian or Other Pacific Islander alone"
+        categories['RAC1P'][12.0] = "Other"
+        df['RAC1P'] = df['RAC1P'].replace([3.0, 4.0, 5.0], 10.0)
+        df['RAC1P'] = df['RAC1P'].replace([6.0, 7.0], 11.0)
+        df['RAC1P'] = df['RAC1P'].replace([8.0, 9.0], 12.0)
+
+    # === Inline BasicProblem.df_to_pandas functionality ===
+    # Select features and replace categorical codes with descriptions
+    vars_df = df[features].replace(categories)
+    # One-hot encode all categorical columns
+    vars_df = pd.get_dummies(vars_df)
+    # Convert to numpy array, replacing NaNs with -1
+    data = pd.DataFrame(
+        np.nan_to_num(vars_df.values, nan=-1),
+        columns=vars_df.columns
+    )
+
+    # Apply target transformation
+    labels = target_transform(df[target])
+    labels = np.asarray(labels).squeeze()
+
+    # Extract and encode sensitive groups
+    groups_raw = df[sensitive_attr].values
+    unique_vals, groups = np.unique(groups_raw, return_inverse=True)
+    group_names = [categories[sensitive_attr][val] for val in unique_vals]
+
+    if remove_sensitive_attr:
+        data.drop(columns=list(data.filter(regex=f'^{sensitive_attr}')),
+                inplace=True)
+    return data.to_numpy(), labels, label_names, groups, group_names

@@ -43,7 +43,7 @@ class Metrics(object):
 
 
         self.result_path = mkdir(os.path.join('.\\result', self.options['data']))
-        suffix = f"data={options['data']}_clients={options['num_users']}_alpha={options['data_setting']['alpha']}_lr={options['local_lr']}"
+        suffix = f"data={options['data']}_clients={options['num_users']}_alpha={options['data setting']['alpha']}_lr={options['local_lr']}"
 
         self.exp_name = '{}_{}_{}_{}'.format(time.strftime('%Y-%m-%d~%Hh%Mm%Ss'), options['algorithm'],
                                              options['model'], suffix)
@@ -58,8 +58,8 @@ class Metrics(object):
         # train stats
         self.global_loss_on_train_data[round_i] = stats['train_loss']
         self.global_acc_on_train_data[round_i] = stats['train_acc']
-        for f in self.global_fairness_on_train_data:
-            self.global_fairness_on_train_data[f][round_i] = stats['train_fairness'][f]
+        # for f in self.global_fairness_on_train_data:
+        #     self.global_fairness_on_train_data[f][round_i] = stats['train_fairness'][f]
         self.train_writer.add_scalar('train_loss', self.global_loss_on_train_data[round_i], round_i)
         self.train_writer.add_scalar('train_acc', self.global_acc_on_train_data[round_i], round_i)
         for f in self.global_fairness_on_train_data:
@@ -68,8 +68,8 @@ class Metrics(object):
         # test stats
         self.global_loss_on_eval_data[round_i] = stats['test_loss']
         self.global_acc_on_eval_data[round_i] = stats['test_acc']
-        for f in self.global_fairness_on_eval_data:
-            self.global_fairness_on_eval_data[f][round_i] = stats['test_fairness'][f]
+        # for f in self.global_fairness_on_eval_data:
+        #     self.global_fairness_on_eval_data[f][round_i] = stats['test_fairness'][f]
         self.eval_writer.add_scalar('eval_loss', self.global_loss_on_eval_data[round_i], round_i)
         self.eval_writer.add_scalar('eval_acc', self.global_acc_on_eval_data[round_i], round_i)
         for f in self.global_fairness_on_eval_data:

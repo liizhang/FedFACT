@@ -8,6 +8,8 @@ class fedmodel(nn.Module):
         super().__init__(*args, **kwargs)
 
     def set_params(self, flat_params):
+        total = sum(p.numel() for p in self.parameters())
+        assert flat_params.numel() == total, f"got {flat_params.numel()}, expected {total}"
         prev_ind = 0
         for param in self.parameters():
             flat_size = int(np.prod(list(param.size())))
@@ -34,6 +36,7 @@ class Logistic(fedmodel):
         super(Logistic, self).__init__()
         self.layer = nn.Linear(input_shape, output_dim)
         self.sigmoid = nn.Sigmoid()
+        self.output_dim = output_dim
 
     def forward(self, x):
         # print(x.shape)
@@ -42,7 +45,10 @@ class Logistic(fedmodel):
         # print(np.prod(x.shape[1:]))
         x = x.view(-1, np.prod(x.shape[1:]))
         x = self.layer(x)
-        x = self.sigmoid(x)
+        if self.output_dim == 1:
+            x = self.sigmoid(x)
+        else:
+            x = x
         return x
     
 class OneHiddenLayerMLP(fedmodel):
@@ -53,6 +59,7 @@ class OneHiddenLayerMLP(fedmodel):
         self.dropout = nn.Dropout(p=0.5)
         self.softmax = nn.Softmax(dim=1)
         self.sigmoid = nn.Sigmoid()
+        self.output_dim = output_dim
 
     def forward(self, x):
         x = x.view(-1, np.prod(x.shape[1:]))
@@ -60,7 +67,11 @@ class OneHiddenLayerMLP(fedmodel):
         x = self.dropout(x)
         x = F.relu(x)
         x = self.layer_hidden(x)
-        return self.sigmoid(x)
+        if self.output_dim == 1:
+            x = self.sigmoid(x)
+        else:
+            x = x
+        return x
 
 class TwoHiddenLayerMLP(fedmodel):
     def __init__(self, input_shape, output_dim, hidden_dim=64):
@@ -71,6 +82,7 @@ class TwoHiddenLayerMLP(fedmodel):
         self.dropout = nn.Dropout(p=0.3)
         self.softmax = nn.Softmax(dim=1)
         self.sigmoid = nn.Sigmoid()
+        self.output_dim = output_dim
 
     def forward(self, x):
         x = x.view(-1, np.prod(x.shape[1:]))
@@ -80,7 +92,11 @@ class TwoHiddenLayerMLP(fedmodel):
         x = F.relu(x)
         x = self.dropout(x)
         x = self.layer_hidden_2(x)
-        return self.sigmoid(x)
+        if self.output_dim == 1:
+            x = self.sigmoid(x)
+        else:
+            x = x
+        return x
     
 class LRCalibModel(nn.Module):
     def __init__(self):
@@ -188,7 +204,7 @@ def resnet_block(input_channels, num_channels, num_residuals,
     return blk
 
 class ResNet18(fedmodel):  #@save
-    def __init__(self, input_channels, num_channels,
+    def __init__(self, input_channels, output_dim,
                  use_1x1conv=False, strides=1):
         super().__init__()
         
@@ -203,17 +219,24 @@ class ResNet18(fedmodel):  #@save
 
         self.net = nn.Sequential(self.b1, self.b2, self.b3, self.b4, self.b5,
                     nn.AdaptiveAvgPool2d((1,1)),
-                    nn.Flatten(), nn.Linear(512, num_channels))
+                    nn.Flatten(), nn.Linear(512, output_dim))
         self.sigmoid = nn.Sigmoid()
+        self.output_dim = output_dim
 
     def forward(self, x):
         x =  self.net(x)
-        return self.sigmoid(x)
+        if self.output_dim == 1:
+            x = self.sigmoid(x)
+        else:
+            x = x
+        return x
     
 
 def ModelMapping(options):
     dataset = str(options['data']).lower()
     model = str(options['model']).lower()
+    criterion = str(options['criterion']).lower()
+    fairness_type = options['fairness_type']
     if dataset == 'mnist':
         if model in ['logistic', '2nn', '1nn']:
             return {'input_shape': 784, 'num_class': 10}
@@ -238,27 +261,64 @@ def ModelMapping(options):
             return {'input_shape': (3, 32, 32), 'num_class': 10}
     elif dataset == 'celeba':
         if model in ['logistic', '2nn', '1nn']:
-            return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass' and fairness_type == 'binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
+            elif criterion =='multiclass' and fairness_type == 'multiclass':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 4}
         if model in ['resnet']:
-            return {'input_shape': (3,128,128), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_channels': 3, 'num_class': 1}
+            elif criterion =='multiclass' and fairness_type == 'binary':
+                return {'input_channels': 3, 'num_class': 2}
+            elif criterion =='multiclass' and fairness_type == 'multiclass':
+                return {'input_channels': 3, 'num_class': 4}
+            # return {'input_shape': (3,128,128), 'num_class': 1} input_channels=3, num_channels=1
     elif dataset == 'adult':
         if model in ['logistic', '2nn', '1nn']:
-            return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass' and fairness_type == 'binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
+            elif criterion =='multiclass' and fairness_type == 'multiclass':
+                raise ValueError(f'Partition of {dataset} doesnot support multi-class classification!')
+        else:
+            raise ValueError('{} doesnot support model {}!'.format(dataset, model))
+    elif dataset == 'acs':
+        if model in ['logistic', '2nn', '1nn']:
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass' and fairness_type == 'binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
         else:
             raise ValueError('{} doesnot support model {}!'.format(dataset, model))
     elif dataset == 'compas':
         if model in ['logistic', '2nn', '1nn']:
-            return {'input_shape':np.prod(options['num_shape']), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass'and fairness_type == 'binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
+            elif criterion =='multiclass' and fairness_type == 'multiclass':
+                raise ValueError(f'Partition of {dataset} doesnot support multi-class classification!')
         else:
             raise ValueError('{} doesnot support model {}!'.format(dataset, model))
     elif dataset == 'compas_1':
         if model in ['logistic', '2nn', '1nn']:
-            return {'input_shape':np.prod(options['num_shape']), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
         else:
             raise ValueError('{} doesnot support model {}!'.format(dataset, model))
     elif dataset == 'enem':
         if model in ['logistic', '2nn', '1nn']:
-            return {'input_shape':np.prod(options['num_shape']), 'num_class': 1}
+            if criterion =='binary':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
+            elif criterion =='multiclass' and fairness_type == 'groupwise':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
+            elif criterion =='multiclass' and fairness_type == 'subgroup':
+                return {'input_shape': np.prod(options['num_shape']), 'num_class': 5}
         else:
             raise ValueError('{} doesnot support model {}!'.format(dataset, model))
     elif dataset == 'synth':
@@ -288,7 +348,7 @@ def choose_model(options):
     elif model_name == 'cnnmnist':
         return CNNMnist(10)
     elif model_name == 'resnet':
-        return ResNet18(input_channels=3, num_channels=1)
+        return ResNet18(**modelconfig)
     else:
         raise ValueError("Not support model: {}!".format(model_name))
     

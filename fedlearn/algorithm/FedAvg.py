@@ -29,7 +29,8 @@ class Server(BasicServer):
             tqdm.write('>>> Round {}, latest model.norm = {}'.format(self.current_round, self.latest_model.norm()))
 
             # Test latest model on train and eval data
-            stats = self.test(self.clients, self.current_round)
+            if self.current_round % 5 == 0:
+                stats = self.test(self.clients, self.current_round)
             self.metrics.update_model_stats(self.current_round, stats)
 
             self.iterate()
@@ -37,10 +38,10 @@ class Server(BasicServer):
 
         # Test final model on train data
         self.stats = self.test(self.clients, self.current_round)
-        self.metrics.update_model_stats(self.num_round, self.stats)
+        # self.metrics.update_model_stats(self.num_round, self.stats)
 
         # Save tracked information
-        self.metrics.write()
+        # self.metrics.write()
 
     def iterate(self):
         selected_clients = self.select_clients(self.clients, self.current_round)

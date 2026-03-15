@@ -1,16 +1,10 @@
 # Global parameters
-DATASETS = ['mnist', 'synthetic', 'emnist', 'fmnist', 'cifar']
 
-MODELS = ['logistic', '2nn', '1nn', 'cnn']
+MODELS = ['logistic', '2nn', '1nn', 'resnet']
 
 ALGORITHMS_MAPPING = {'fedavg': 'FedAvg',
-                         'afl': 'AFL',
-                     'fairfed':'FairFed',
-                       'lfb':'LFB',
-                       'localfb':'LocalFB',
-                       'fedfb':'FedFB',
-                       'localada':'Localadapt',
-                       'logofair':"FedFairPost"}
+                       'fedfactin':"FedFACT_In",
+                       'fedfactpost':"FedFACT_Post"}
 
 OPTIMIZERS = ALGORITHMS_MAPPING.keys()
 

@@ -4,6 +4,8 @@ import importlib
 import torch
 import os
 
+# from config import MODEL_PARAMS
+# from params.adaptive.options_adapt_compas_a import arg_parser
 from options import arg_parser
 from fedlearn.utils.data_utils import get_data
 from config import ALGORITHMS_MAPPING

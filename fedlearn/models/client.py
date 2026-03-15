@@ -5,7 +5,7 @@ import torch.nn as nn
 import torch.optim as optim
 from fedlearn.models.models import choose_model
 from torch.utils.data import DataLoader
-from fedlearn.models.FairBatchSampler import FairBatch, CustomDataset
+# from fedlearn.models.FairBatchSampler import FairBatch, CustomDataset
 from fedlearn.utils.model_utils import weighted_loss
 from fedlearn.utils.model_utils import get_sort_idxs, get_cdf, get_sample_target
 import torch.nn.functional as F
@@ -27,7 +27,7 @@ class Client(object):
         self.fairness_measure = options['fairness_measure']
 
         # load data
-        self.train_data, self.test_data = train_data, test_data
+        self.train_data, self.val_data, self.test_data = train_data, val_data, test_data
         self.A = self.train_data.A
         self.batch_size = options['batch_size']
 
@@ -36,13 +36,13 @@ class Client(object):
         self.model = model
         self.local_params = self.global_params = self.get_model_params()
 
-        if options['criterion'] == 'celoss':
+        if options['criterion'] == 'multiclass':
             self.criterion = nn.CrossEntropyLoss()
             self.mission = 'multiclass'
-        elif options['criterion'] == 'mseloss':
+        elif options['criterion'] == 'regression':
             self.criterion = nn.MSELoss()
             self.mission = 'reg'
-        elif options['criterion'] == 'bceloss':
+        elif options['criterion'] == 'binary':
             self.criterion = nn.BCELoss()
             self.mission = 'binary'
         self.num_local_round = options['num_local_round']
@@ -81,6 +81,10 @@ class Client(object):
             self.optimizer = optim.Adam(self.model.parameters(), lr=self.local_lr, weight_decay=self.wd)
         elif options['local_optimizer'].lower() == 'adagrad':
             self.optimizer = optim.adagrad(self.model.parameters(), lr=self.local_lr, weight_decay=self.wd)
+        # # self.optimizer = grad_desc(self.model.parameters(), lr = options['local_lr'])
+        # # torch.optim.lr_scheduler.CosineAnnealingLR(self.optimizer, T_max=50, eta_min=0.0001, last_epoch=-1)
+        # self.scheduler = torch.optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=0.95, last_epoch=-1)
+        # # torch.optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=0.8, last_epoch=-1)
 
 
     @staticmethod
@@ -136,6 +140,19 @@ class Client(object):
         # self.optimizer.zero_grad()
         return torch.empty_like(flat_grads).copy_(flat_grads), loss.cpu().detach()
     
+    # def get_pred(self):
+    #     self.model.eval()
+    #     with torch.no_grad():
+    #         (x, y, a) = torch.tensor(self.train_data.X), torch.tensor(self.train_data.Y), torch.tensor(self.train_data.A)
+    #         if self.gpu:
+    #             x, y = x.to(self.device), y.to(self.device)
+    #         self.optimizer.zero_grad()
+    #         pred_score = self.model(x).detach().cpu()
+    #         if self.mission == 'binary':
+    #             predicted = ((torch.sign(pred_score - 0.5) + 1) / 2)
+    #         elif self.mission == 'multiclass':
+    #             _, predicted = torch.max(pred_score, 1)
+    #     return pred_score.clone(), predicted.clone(), a.clone()
 
     def get_pred(self):
         self.model.eval()
@@ -261,10 +278,10 @@ class Client(object):
         test_dict = {'loss': test_loss, 'acc': test_acc, 'num': test_num}
         return test_dict
 
-    def local_eval(self):
-        train_data_test = self.post_eval(self.train_dataloader)
-        test_data_test  = self.post_eval(self.test_dataloader)
-        return {'train':train_data_test, 'test':test_data_test}
+    # def local_eval(self):
+    #     train_data_test = self.post_eval(self.train_dataloader)
+    #     test_data_test  = self.post_eval(self.test_dataloader)
+    #     return {'train':train_data_test, 'test':test_data_test}
 
     def soln_sgd(self, batch_data):
         x, y = batch_data
@@ -556,10 +573,12 @@ class Client(object):
                 x, y = torch.squeeze(x.to(self.device)), y.to(self.device).reshape(-1,1)
             self.optimizer.zero_grad()
             pred = self.model(x)
-            loss = self.criterion(pred, y)
+            loss = self.criterion(pred, y.view(-1).long())
             loss.backward()
             # torch.nn.utils.clip_grad_norm_(self.model.parameters(), 60)
             self.optimizer.step() 
+        # print(f"\n learnig rate: {self.optimizer.param_groups[0]['lr']}")
+        # self.scheduler.step()
 
         self.local_model = self.get_model_params()
 
@@ -674,10 +693,10 @@ class Client(object):
 
         self.model.eval()
         test_loss = test_acc = test_num = 0.0
-        local_fair_info = {"pred_Y=1_A=0":0,"pred_Y=1_A=1":0, 
-                           "pred_Y=1_A=0_Y=1":0,"pred_Y=1_A=1_Y=1":0, "pred_Y=1_A=0_Y=0":0,"pred_Y=1_A=1_Y=0":0,
-                           "score_Y_A=0":0,"score_Y_A=1":0,
-                           "score_Y_A=0_Y=1":0,"score_Y_A=1_Y=1":0, "score_Y_A=0_Y=0":0,"score_Y_A=1_Y=0":0,}
+        A_labels = list(self.data_info['A_info'].keys())
+        Y_labels = list(self.data_info['Y_info'].keys())
+        A_sample_num = {a:0 for a in A_labels}
+        local_fair_info = {A_label: {Y_label: {pred_y_label:0 for pred_y_label in Y_labels} for Y_label in Y_labels} for A_label in A_labels}
         with torch.no_grad():
             for batch_data in dataLoader:
                 if self.sensitive_attr:
@@ -689,49 +708,84 @@ class Client(object):
                 
                 pred = self.model(x)
 
-                criterion = self.criterion if w is None else nn.BCELoss(weight=w.clone().reshape(-1,1).to(self.device))
-
-                loss = criterion(pred, y)
-
                 if self.mission == 'binary':
+                    criterion = self.criterion if w is None else nn.BCELoss(weight=w.clone().reshape(-1,1).to(self.device))
+                    loss = criterion(pred, y)
                     predicted = (torch.sign(pred - 0.5) + 1) / 2
+                    correct = predicted.eq(y).sum().item()
                 elif self.mission == 'multiclass':
+                    criterion = self.criterion if w is None else nn.CrossEntropyLoss(weight=w.clone().reshape(-1,1).to(self.device))
+                    loss = criterion(pred, y.view(-1).long())
                     _, predicted = torch.max(pred, 1)
+                    correct = predicted.eq(y.view(-1).long()).sum().item()
                     
-                correct = predicted.eq(y).sum().item()
                 batch_size = y.size(0)
 
                 test_loss += loss.item() * y.size(0) # total loss, not average
                 test_acc += correct # total acc, not average
                 test_num += batch_size 
-                local_fair_info['pred_Y=1_A=0'] += torch.sum((predicted==1) * (A==0)).cpu().detach()
-                local_fair_info['pred_Y=1_A=1'] += torch.sum((predicted==1) * (A==1)).cpu().detach()
-                local_fair_info['pred_Y=1_A=0_Y=1'] += torch.sum((predicted==1) * (A==0) * (y==1)).cpu().detach()
-                local_fair_info['pred_Y=1_A=1_Y=1'] += torch.sum((predicted==1) * (A==1) * (y==1)).cpu().detach()
-                local_fair_info['pred_Y=1_A=0_Y=0'] += torch.sum((predicted==1) * (A==0) * (y==0)).cpu().detach()
-                local_fair_info['pred_Y=1_A=1_Y=0'] += torch.sum((predicted==1) * (A==1) * (y==0)).cpu().detach()
-                local_fair_info['score_Y_A=0'] += torch.sum(pred[(A==0)]).cpu().detach().clone()
-                local_fair_info['score_Y_A=1'] += torch.sum(pred[(A==1)]).cpu().detach().clone()
-                local_fair_info['score_Y_A=0_Y=1'] += torch.sum(pred[(A==0) * (y==1)]).cpu().detach().clone()
-                local_fair_info['score_Y_A=1_Y=1'] += torch.sum(pred[(A==1) * (y==1)]).cpu().detach().clone()
-                local_fair_info['score_Y_A=0_Y=0'] += torch.sum(pred[(A==0) * (y==0)]).cpu().detach().clone()
-                local_fair_info['score_Y_A=1_Y=0'] += torch.sum(pred[(A==1) * (y==0)]).cpu().detach().clone()
+                for a_temp in A_labels:
+                    A_sample_num[a_temp] +=torch.sum((A==a_temp)).cpu().detach()
+                    for y_temp in Y_labels:
+                        for pred_y in Y_labels:
+                            local_fair_info[a_temp][y_temp][pred_y] += torch.sum((predicted.unsqueeze(1) == pred_y) * (y==y_temp) * (A==a_temp)).cpu().detach()
+
+        # total = sum(v for d1 in local_fair_info.values() for d2 in d1.values() for v in d2.values())
+        # print(f"compare:{total==test_num}")
+        # print(f"local_fair_info:{local_fair_info}")
 
         test_dict = {'loss': test_loss, 'acc': test_acc, 'num': test_num}
         if local_fair == True:
-            if "DP" in self.fairness_measure and "EOD" in self.fairness_measure:
-                local_DP = torch.abs(local_fair_info['pred_Y=1_A=0'] / self.data_info['test_client_A_info'][self.cid][0] - local_fair_info['pred_Y=1_A=1'] / self.data_info['test_client_A_info'][self.cid][1])
-                
-                local_EOD_1 = torch.abs(local_fair_info['pred_Y=1_A=0_Y=1'] / self.data_info['test_client_Y1_A_info'][self.cid][0] - local_fair_info['pred_Y=1_A=1_Y=1'] / self.data_info['test_client_Y1_A_info'][self.cid][1])
-                local_EOD_0 = torch.abs(local_fair_info['pred_Y=1_A=0_Y=0'] / self.data_info['test_client_Y0_A_info'][self.cid][0] - local_fair_info['pred_Y=1_A=1_Y=0'] / self.data_info['test_client_Y0_A_info'][self.cid][1])
-                local_EOD = torch.max(local_EOD_0,local_EOD_1)
-                test_dict.update({'local_fair_measure':{'DP':float(local_DP),'EOD':float(local_EOD)}})
-                # print(test_dict)
+            
+            if self.options['fairness_type'] == 'groupwise':
+                if "DP" in self.fairness_measure and "EO" in self.fairness_measure:
+                    assert len(A_labels) == 2
+                    assert len(Y_labels) == 2
+                    local_DP = torch.abs((local_fair_info[0][0][1] + local_fair_info[0][1][1]) / A_sample_num[0] - (local_fair_info[1][0][1] + local_fair_info[1][1][1]) / A_sample_num[1])
+                    
+                    local_EO_Y1 = torch.abs(local_fair_info[0][1][1] / sum([local_fair_info[0][1][pred_y] for pred_y in Y_labels]) - local_fair_info[1][1][1] / sum([local_fair_info[1][1][pred_y] for pred_y in Y_labels]))
+                    local_EO_Y0 = torch.abs(local_fair_info[0][0][1] / sum([local_fair_info[0][0][pred_y] for pred_y in Y_labels]) - local_fair_info[1][0][1] / sum([local_fair_info[1][0][pred_y] for pred_y in Y_labels]))
+                    local_EO = torch.max(local_EO_Y1,local_EO_Y0)
+                # elif self.mission == 'multiclass':
+
+                # DP_disp = torch.sum(self.val_score[self.val_data.A==0] >= post_threshold[0]) / self.N_0_c - torch.sum(self.val_score[self.val_data.A==1] >= post_threshold[1]) / self.N_1_c
+                # if val==True:
+                test_dict.update({'local_fair_measure':{'DP':float(local_DP),'EO':float(local_EO)}})
+                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
+            if self.options['fairness_type'] == 'subgroup':
+                if "DP" in self.fairness_measure and "EOP" in self.fairness_measure:
+                    assert len(A_labels) >= 2
+                    assert len(Y_labels) > 2
+                    assert test_num == sum(A_sample_num.values())
+                    total_pred_Y_A = {a:{y: sum(v for y_dict in local_fair_info[a].values() for p, v in y_dict.items() if p == y) for y in Y_labels} for a in A_labels}
+                    total_pred_Y = {y: sum(v for d1 in local_fair_info.values() for d2 in d1.values() for p, v in d2.items() if p == y) for y in Y_labels} #n_y
+                    local_DP_disp = [total_pred_Y_A[a][y] / A_sample_num[a] - total_pred_Y[y]/test_num for a in A_labels for y in Y_labels]
+                    local_DP = torch.max(torch.abs(torch.tensor(local_DP_disp)))
+
+                    total_Y = {y: sum([local_fair_info[a_temp][y][pred_y] for a_temp in A_labels for pred_y in Y_labels]) for y in Y_labels}
+                    total_Y_pred_Y = {y: {pred_y: sum([local_fair_info[a][y][pred_y] for a in A_labels])  for pred_y in Y_labels} for y in Y_labels}
+                    total_Y_pred_Y_A = {a:{y: {pred_y: local_fair_info[a][y][pred_y] for pred_y in Y_labels} for y in Y_labels } for a in A_labels}
+                    total_Y_A = {a:{y: sum([local_fair_info[a][y][pred_y] for pred_y in Y_labels]) for y in Y_labels} for a in A_labels}
+
+                    local_EOP_disp = [total_Y_pred_Y_A[a][y][y] / total_Y_A[a][y] - total_Y_pred_Y[y][y]/total_Y[y] for a in A_labels for y in Y_labels]
+                    local_EOP = torch.max(torch.abs(torch.tensor(local_EOP_disp)))
+
+                    # local_EO_Y1 = torch.abs(local_fair_info[0][1][1] / sum([local_fair_info[0][1][pred_y] for pred_y in Y_labels]) - local_fair_info[1][1][1] / sum([local_fair_info[1][1][pred_y] for pred_y in Y_labels]))
+                    # local_EO_Y0 = torch.abs(local_fair_info[0][0][1] / sum([local_fair_info[0][0][pred_y] for pred_y in Y_labels]) - local_fair_info[1][0][1] / sum([local_fair_info[1][0][pred_y] for pred_y in Y_labels]))
+                    # local_EO = torch.max(local_EO_Y1,local_EO_Y0)
+                # elif self.mission == 'multiclass':
+
+                # DP_disp = torch.sum(self.val_score[self.val_data.A==0] >= post_threshold[0]) / self.N_0_c - torch.sum(self.val_score[self.val_data.A==1] >= post_threshold[1]) / self.N_1_c
+                # if val==True:
+                test_dict.update({'local_fair_measure':{'multi_DP':float(local_DP),'multi_EOP':float(local_EOP)}})
+                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
         return test_dict
 
     def local_eval(self):
         train_data_test = self.model_eval(self.train_dataloader)
         test_data_test  = self.model_eval(self.test_dataloader)
+        # print(f"train_data_test:{train_data_test}")
+        # print(f"test_data_test:{test_data_test}")
         return {'train':train_data_test, 'test':test_data_test}
 
         
