@@ -58,8 +58,9 @@ class Metrics(object):
         # train stats
         self.global_loss_on_train_data[round_i] = stats['train_loss']
         self.global_acc_on_train_data[round_i] = stats['train_acc']
-        # for f in self.global_fairness_on_train_data:
-        #     self.global_fairness_on_train_data[f][round_i] = stats['train_fairness'][f]
+        for f, rounds in self.global_fairness_on_train_data.items():
+            measures = stats['train_fairness']
+            rounds[round_i] = measures.get(f, measures.get('multi_' + f, float('nan')))
         self.train_writer.add_scalar('train_loss', self.global_loss_on_train_data[round_i], round_i)
         self.train_writer.add_scalar('train_acc', self.global_acc_on_train_data[round_i], round_i)
         for f in self.global_fairness_on_train_data:
@@ -68,8 +69,9 @@ class Metrics(object):
         # test stats
         self.global_loss_on_eval_data[round_i] = stats['test_loss']
         self.global_acc_on_eval_data[round_i] = stats['test_acc']
-        # for f in self.global_fairness_on_eval_data:
-        #     self.global_fairness_on_eval_data[f][round_i] = stats['test_fairness'][f]
+        for f, rounds in self.global_fairness_on_eval_data.items():
+            measures = stats['test_fairness']
+            rounds[round_i] = measures.get(f, measures.get('multi_' + f, float('nan')))
         self.eval_writer.add_scalar('eval_loss', self.global_loss_on_eval_data[round_i], round_i)
         self.eval_writer.add_scalar('eval_acc', self.global_acc_on_eval_data[round_i], round_i)
         for f in self.global_fairness_on_eval_data:

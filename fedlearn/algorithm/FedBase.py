@@ -7,6 +7,7 @@ from tqdm import tqdm
 from fedlearn.models.models import choose_model
 from torch.utils.data import DataLoader
 from fedlearn.utils.metric import Metrics
+from fedlearn.utils.fairness import confusion_fairness, finite_max, finite_mean, merge_confusions
 from fedlearn.utils.model_utils import global_EOD, global_DP
 
 
@@ -110,93 +111,13 @@ class Server(object):
         return client_stats, ids
     
     def global_fairness(self, client_stats, datatype='test'):
-        if self.options['fairness_type'] == 'binary':
-            assert len(list(self.data_info['A_info'].keys())) == 2
-            assert len(list(self.data_info['Y_info'].keys())) == 2
-            fair_gap = {m : 0 for m in ["DP","EO"]}
-            if "DP" in self.options['fairness_measure']:
-                confusion_matrix = client_stats['local_confusion']
-                num_samples = client_stats['num_samples']
-                total_pred_Y1_A1 = 0
-                total_pred_Y1_A0 = 0
-                total_A1 = 0
-                total_A0 = 0
-                for i in range(len(num_samples)):
-                    total_pred_Y1_A1 += sum(v for y_dict in confusion_matrix[i][1].values() for p, v in y_dict.items() if p == 1)
-                    total_pred_Y1_A0 += sum(v for y_dict in confusion_matrix[i][0].values() for p, v in y_dict.items() if p == 1)
-                    total_A1 += sum(v for y_dict in confusion_matrix[i][1].values() for v in y_dict.values())
-                    total_A0 += sum(v for y_dict in confusion_matrix[i][0].values() for v in y_dict.values())
-                DP = torch.abs(total_pred_Y1_A1 / total_A1 - total_pred_Y1_A0/ total_A0)
-                fair_gap.update({'DP':float(DP)})
-            if "EO" in self.options['fairness_measure']:
-                confusion_matrix = client_stats['local_confusion']
-                num_samples = client_stats['num_samples']
-                total_pred_Y1_Y1_A1 = 0
-                total_pred_Y1_Y1_A0 = 0
-                total_pred_Y1_Y0_A1 = 0
-                total_pred_Y1_Y0_A0 = 0
-                total_Y1_A1 = 0
-                total_Y1_A0 = 0
-                total_Y0_A1 = 0
-                total_Y0_A0 = 0
-                for i in range(len(num_samples)):
-                    total_pred_Y1_Y1_A1 += confusion_matrix[i][1][1][1]
-                    total_pred_Y1_Y1_A0 += confusion_matrix[i][0][1][1]
-                    total_pred_Y1_Y0_A1 += confusion_matrix[i][1][0][1]
-                    total_pred_Y1_Y0_A0 += confusion_matrix[i][0][0][1]
-                    total_Y1_A1 += sum(confusion_matrix[i][1][1].values())
-                    total_Y1_A0 += sum(confusion_matrix[i][0][1].values())
-                    total_Y0_A1 += sum(confusion_matrix[i][1][0].values())
-                    total_Y0_A0 += sum(confusion_matrix[i][0][0].values())
-                EO_Y1 = torch.abs(total_pred_Y1_Y1_A1 / total_Y1_A1 - total_pred_Y1_Y1_A0/ total_Y1_A0)
-                EO_Y0 = torch.abs(total_pred_Y1_Y0_A1 / total_Y0_A1 - total_pred_Y1_Y0_A0/ total_Y0_A0)
-                EO = torch.max(EO_Y1,EO_Y0)
-                fair_gap.update({'EO':float(EO)})
-        if self.options['fairness_type'] == 'multiclass':
-            assert len(list(self.data_info['A_info'].keys())) >= 2
-            assert len(list(self.data_info['Y_info'].keys())) > 2
-            fair_gap = {m : 0 for m in ["multi_DP","multi_EOP"]}
-            Ylabel = self.options['data_info']['Y_info'].keys()
-            Alabel = self.options['data_info']['A_info'].keys()
-            if "DP" in self.options['fairness_measure']:
-                confusion_matrix = client_stats['local_confusion']
-                num_samples = client_stats['num_samples']
-                total_samples = sum(num_samples)
-                total_pred_Y = {y: 0 for y in Ylabel} #n_py
-                total_pred_Y_A = {a:{y: 0 for y in Ylabel} for a in Alabel} #n_{a,py}
-                total_A = {a: 0 for a in Alabel} #n_a
-                for i in range(len(num_samples)):
-                    for y in Ylabel:
-                        total_pred_Y[y] += sum(v for d1 in confusion_matrix[i].values() for d2 in d1.values() for p, v in d2.items() if p == y)
-                    for a in Alabel:
-                        total_A[a] += sum(v for y_dict in confusion_matrix[i][a].values() for v in y_dict.values())
-                        for y in Ylabel:
-                            total_pred_Y_A[a][y] += sum(v for y_dict in confusion_matrix[i][a].values() for p, v in y_dict.items() if p == y)
-                DP_disp = [total_pred_Y_A[a][y] / total_A[a] - total_pred_Y[y]/total_samples for a in Alabel for y in Ylabel]
-                DP = torch.max(torch.abs(torch.tensor(DP_disp)))
-                fair_gap.update({'multi_DP':float(DP)})
-            if "EOP" in self.options['fairness_measure']:
-                confusion_matrix = client_stats['local_confusion']
-                num_samples = client_stats['num_samples']
-                total_samples = sum(num_samples)
-                total_Y = {y:0 for y in Ylabel} # n_y
-                total_Y_pred_Y = {y: {pred_y:0 for pred_y in Ylabel} for y in Ylabel} #n_y_py
-                total_Y_pred_Y_A = {a:{y: {pred_y:0 for pred_y in Ylabel} for y in Ylabel}for a in Alabel} #n_a_y_py
-                total_Y_A = {a:{y: 0 for y in Ylabel} for a in Alabel} #n_{a,y}
-                for i in range(len(num_samples)):
-                    for y in Ylabel:
-                        total_Y[y] += sum(confusion_matrix[i][a_temp][y][pred_y] for a_temp in Alabel for pred_y in Ylabel)
-                        for a in Alabel:
-                            total_Y_A[a][y] += sum([confusion_matrix[i][a][y][y_temp] for y_temp in Ylabel])
-                        for pred_y in Ylabel:
-                            total_Y_pred_Y[y][pred_y] += sum([confusion_matrix[i][a][y][pred_y] for a in Alabel])
-                            for aa in Alabel:
-                                total_Y_pred_Y_A[aa][y][pred_y] += confusion_matrix[i][aa][y][pred_y]
-                
-                EOP_disp = [total_Y_pred_Y_A[a][y][y] / total_Y_A[a][y] - total_Y_pred_Y[y][y]/total_Y[y] for a in Alabel for y in Ylabel]
-                EOP = torch.max(torch.abs(torch.tensor(EOP_disp)))
-                fair_gap.update({'multi_EOP':float(EOP)})
-        return fair_gap
+        # Even a client with an undefined local gap contributes observed counts.
+        pooled = merge_confusions(client_stats['local_confusion'])
+        measures, _ = confusion_fairness(pooled, self.options['fairness_type'],
+                                         self.data_info['A_info'], self.data_info['Y_info'])
+        requested = self.options['fairness_measure']
+        return {name: value if name.removeprefix('multi_') in requested else 0.0
+                for name, value in measures.items()}
     
     def print_result(self, current_round, model_stats, client_stats):
         tqdm.write("\n >>> Round: {: >4d} / Acc: {:.3%} / Loss: {:.4f} / Time: {:.2f}s /  Fairness: {} ".format(
@@ -226,7 +147,7 @@ class Server(object):
                 M_fair = {}
                 for fair_notion in ["DP","EO"]: 
                     local_fair = [client_stats['test']['local_fair_measure'][c][fair_notion] for c in range(self.num_users)]
-                    fair_metric = max(local_fair) if fair_notion == 'DP' else sum(local_fair) / len(local_fair)
+                    fair_metric = finite_max(local_fair) if fair_notion == 'DP' else finite_mean(local_fair)
                     M_fair.update({fair_notion:fair_metric})
                 tqdm.write(f"=== Test local fair: {M_fair}")
         
@@ -255,6 +176,6 @@ class Server(object):
                 M_fair = {}
                 for fair_notion in ["multi_DP","multi_EOP"]: 
                     local_fair = [client_stats['test']['local_fair_measure'][c][fair_notion] for c in range(self.num_users)]
-                    fair_metric = max(local_fair) if fair_notion == 'multi_DP' else sum(local_fair) / len(local_fair)
+                    fair_metric = finite_max(local_fair) if fair_notion == 'multi_DP' else finite_mean(local_fair)
                     M_fair.update({fair_notion:fair_metric})
                 tqdm.write(f"=== Test local fair: {M_fair}")

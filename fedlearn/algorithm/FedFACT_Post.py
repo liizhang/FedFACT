@@ -5,6 +5,7 @@ from tqdm import tqdm
 import time
 import numpy as np
 import torch
+from fedlearn.utils.fairness import finite_mean
 import copy
 import os
 
@@ -212,7 +213,7 @@ class Server(BasicServer):
                 for fair_notion in ["DP","EO"]: 
                     local_fair = [client_stats['test']['local_fair_measure'][c][fair_notion] for c in range(self.num_users)]
                     # fair_metric = max(local_fair) if fair_notion == 'DP' else sum(local_fair) / len(local_fair)
-                    fair_metric = sum(local_fair)/ len(local_fair)
+                    fair_metric = finite_mean(local_fair)
                     M_fair.update({fair_notion:fair_metric})
                 tqdm.write(f"=== Test local fair: {M_fair}")
         elif self.options['fairness_type'] == 'multiclass':
@@ -239,7 +240,7 @@ class Server(BasicServer):
                 for fair_notion in ["multi_DP","multi_EOP"]: 
                     local_fair = [client_stats['test']['local_fair_measure'][c][fair_notion] for c in range(self.num_users)]
                     # fair_metric = max(local_fair) if fair_notion == "multi_DP" else sum(local_fair)/ len(local_fair)
-                    fair_metric = sum(local_fair)/ len(local_fair)
+                    fair_metric = finite_mean(local_fair)
                     M_fair.update({fair_notion:fair_metric})
                 tqdm.write(f"=== Test local fair: {M_fair}")
 
@@ -356,4 +357,3 @@ class Server(BasicServer):
                 
         averaged_solution = (1 - self.beta) * self.latest_model + self.beta * averaged_solution
         return averaged_solution.detach()
-    
