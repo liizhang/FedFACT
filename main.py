@@ -22,7 +22,8 @@ def read_options():
         args.error(str(msg))
     print(options)
 
-    # use gpu
+    # Set a device for both CPU and CUDA runs.
+    options['device'] = torch.device("cpu")
     if options['gpu']:
         if torch.cuda.is_available():
             options['device'] = torch.device("cuda:0")

@@ -5,6 +5,7 @@ from tqdm import tqdm
 import time
 import numpy as np
 import torch
+from fedlearn.utils.fairness import confusion_fairness, merge_confusions
 import copy
 
 class Server(BasicServer):
@@ -112,102 +113,28 @@ class Server(BasicServer):
         return True
     
     def global_lamb_update(self, local_global_lambda_info):
+        _, disparities = confusion_fairness(
+            merge_confusions(local_global_lambda_info), self.options['fairness_type'],
+            self.Alabel, self.Ylabel)
         if self.options['fairness_type'] == 'binary':
-            assert len(list(self.data_info['A_info'].keys())) == 2
-            assert len(list(self.data_info['Y_info'].keys())) == 2
-            if self.fair_metric == "DP" :
-                confusion_matrix = local_global_lambda_info
-                total_pred_Y1_A1 = 0
-                total_pred_Y1_A0 = 0
-                total_A1 = 0
-                total_A0 = 0
-                for i in range(len(confusion_matrix)):
-                    total_pred_Y1_A1 += sum(v for y_dict in confusion_matrix[i][1].values() for p, v in y_dict.items() if p == 1)
-                    total_pred_Y1_A0 += sum(v for y_dict in confusion_matrix[i][0].values() for p, v in y_dict.items() if p == 1)
-                    total_A1 += sum(v for y_dict in confusion_matrix[i][1].values() for v in y_dict.values())
-                    total_A0 += sum(v for y_dict in confusion_matrix[i][0].values() for v in y_dict.values())
-                global_fair_measure = total_pred_Y1_A1 / total_A1 - total_pred_Y1_A0/ total_A0
-                self.global_lamb[0] += self.dual_params_lr * (global_fair_measure - self.global_fair_constraint)
-                self.global_lamb[1] += self.dual_params_lr * (-global_fair_measure - self.global_fair_constraint)
-                self.global_lamb = torch.clamp(self.global_lamb, min=0.0, max=self.dual_params_bound)
-
-                # print(f'global_lambda: {self.global_lamb}, global fair value: {global_fair_measure}')
-            elif self.fair_metric == "EO" :
-                confusion_matrix = local_global_lambda_info
-                total_pred_Y1_A1_Y1 = 0
-                total_pred_Y1_A0_Y1 = 0
-                total_pred_Y1_A1_Y0 = 0
-                total_pred_Y1_A0_Y0 = 0
-                total_A1_Y1 = 0
-                total_A0_Y1 = 0
-                total_A1_Y0 = 0
-                total_A0_Y0 = 0
-                for i in range(len(confusion_matrix)):
-                    total_pred_Y1_A1_Y1 += confusion_matrix[i][1][1][1]
-                    total_pred_Y1_A0_Y1 += confusion_matrix[i][0][1][1]
-                    total_pred_Y1_A1_Y0 += confusion_matrix[i][1][0][1]
-                    total_pred_Y1_A0_Y0 += confusion_matrix[i][0][0][1]
-                    total_A1_Y1 += sum(confusion_matrix[i][1][1].values())
-                    total_A0_Y1 += sum(confusion_matrix[i][0][1].values())
-                    total_A1_Y0 += sum(confusion_matrix[i][1][0].values())
-                    total_A0_Y0 += sum(confusion_matrix[i][0][0].values())
-                global_fair_measure_Y1 = total_pred_Y1_A1_Y1 / total_A1_Y1 - total_pred_Y1_A0_Y1 / total_A0_Y1
-                global_fair_measure_Y0 = total_pred_Y1_A1_Y0 / total_A1_Y0 - total_pred_Y1_A0_Y0 / total_A0_Y0
-                self.global_lamb[0][0] += self.dual_params_lr * (global_fair_measure_Y1 - self.global_fair_constraint)
-                self.global_lamb[0][1] += self.dual_params_lr * (-global_fair_measure_Y1 - self.global_fair_constraint)
-                self.global_lamb[1][0] += self.dual_params_lr * (global_fair_measure_Y0 - self.global_fair_constraint)
-                self.global_lamb[1][1] += self.dual_params_lr * (-global_fair_measure_Y0 - self.global_fair_constraint)
-                self.global_lamb = torch.clamp(self.global_lamb, min=0.0, max=self.dual_params_bound)
-                # self.global_lamb[1] = torch.clamp(self.global_lamb[1], min=0.0, max=self.dual_params_bound)
-
-                # print(f'global_lambda: {self.global_lamb}')
-                # print(f'global fair value_Y1: {global_fair_measure_Y1}, global fair value_Y0: {global_fair_measure_Y0}')
-        elif self.options['fairness_type'] == 'multiclass':
-            if self.fair_metric == "DP" :
-                confusion_matrix = local_global_lambda_info
-                num_samples = 0
-                total_pred_Y = {y: 0 for y in self.Ylabel} #n_py
-                total_pred_Y_A = {a:{y: 0 for y in self.Ylabel} for a in self.Alabel} #n_{a,py}
-                total_A = {a: 0 for a in self.Alabel} #n_a
-                for ii in range(len(confusion_matrix)):
-                    for y in self.Ylabel:
-                        total_pred_Y[y] += sum(v for d1 in confusion_matrix[ii].values() for d2 in d1.values() for p, v in d2.items() if p == y)
-                    for aa in self.Alabel:
-                        total_A[aa] += sum(v for y_dict in confusion_matrix[ii][aa].values() for v in y_dict.values())
-                        for yy in self.Ylabel:
-                            total_pred_Y_A[aa][yy] += sum(v for y_dict in confusion_matrix[ii][aa].values() for p, v in y_dict.items() if p == yy)
-                            for pred_y in self.Ylabel:
-                                num_samples += confusion_matrix[ii][aa][yy][pred_y]
-                global_DP_org = {a: {y: total_pred_Y_A[a][y] / total_A[a] - total_pred_Y[y]/num_samples for y in self.Ylabel} for a in self.Alabel }
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        self.global_lamb_1[a_prime][y] += self.dual_params_lr * (global_DP_org[a_prime][y]- self.global_fair_constraint)
-                        self.global_lamb_2[a_prime][y] += self.dual_params_lr * (- global_DP_org[a_prime][y]- self.global_fair_constraint)
-                self.global_lamb_1 = torch.clamp(self.global_lamb_1, min=0.0, max=self.dual_params_bound)
-                self.global_lamb_2 = torch.clamp(self.global_lamb_2, min=0.0, max=self.dual_params_bound)
-            if self.fair_metric == "EOP" :
-                confusion_matrix = local_global_lambda_info
-                num_samples = 0
-                total_Y = {y:0 for y in self.Ylabel} # n_y
-                total_Y_pred_Y = {y: {pred_y:0 for pred_y in self.Ylabel} for y in self.Ylabel} #n_y_py
-                total_Y_pred_Y_A = {a:{y: {pred_y:0 for pred_y in self.Ylabel} for y in self.Ylabel}for a in self.Alabel} #n_a_y_py
-                total_Y_A = {a:{y: 0 for y in self.Ylabel} for a in self.Alabel} #n_{a,y}
-                for i in range(len(confusion_matrix)):
-                    for y in self.Ylabel:
-                        total_Y[y] += sum(confusion_matrix[i][a_temp][y][pred_y] for a_temp in self.Alabel for pred_y in self.Ylabel)
-                        for a in self.Alabel:
-                            total_Y_A[a][y] += sum([confusion_matrix[i][a][y][y_temp] for y_temp in self.Ylabel])
-                        for pred_y in self.Ylabel:
-                            total_Y_pred_Y[y][pred_y] += sum([confusion_matrix[i][a_temp][y][pred_y] for a_temp in self.Alabel])
-                            for aa in self.Alabel:
-                                total_Y_pred_Y_A[aa][y][pred_y] += confusion_matrix[i][aa][y][pred_y]
-                global_EOP_org = {a: {y: total_Y_pred_Y_A[a][y][y] / total_Y_A[a][y] - total_Y_pred_Y[y][y]/total_Y[y] for y in self.Ylabel} for a in self.Alabel }
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        self.global_lamb_1[a_prime][y] += self.dual_params_lr * (global_EOP_org[a_prime][y]- self.global_fair_constraint)
-                        self.global_lamb_2[a_prime][y] += self.dual_params_lr * (- global_EOP_org[a_prime][y]- self.global_fair_constraint)
-                self.global_lamb_1 = torch.clamp(self.global_lamb_1, min=0.0, max=self.dual_params_bound)
-                self.global_lamb_2 = torch.clamp(self.global_lamb_2, min=0.0, max=self.dual_params_bound)
+            values = ([disparities['DP']] if self.fair_metric == 'DP'
+                      else disparities['EO'])
+            for index, value in enumerate(values):
+                if not np.isfinite(value):
+                    continue
+                dual = self.global_lamb if self.fair_metric == 'DP' else self.global_lamb[index]
+                dual[0] += self.dual_params_lr * (value - self.global_fair_constraint)
+                dual[1] += self.dual_params_lr * (-value - self.global_fair_constraint)
+            self.global_lamb.clamp_(min=0.0, max=self.dual_params_bound)
+        else:
+            for a in self.Alabel:
+                for y in self.Ylabel:
+                    value = disparities[self.fair_metric][a][y]
+                    if np.isfinite(value):
+                        self.global_lamb_1[a, y] += self.dual_params_lr * (value - self.global_fair_constraint)
+                        self.global_lamb_2[a, y] += self.dual_params_lr * (-value - self.global_fair_constraint)
+            self.global_lamb_1.clamp_(min=0.0, max=self.dual_params_bound)
+            self.global_lamb_2.clamp_(min=0.0, max=self.dual_params_bound)
                 
 
     def test(self, clients, current_round, ensemble=False):
@@ -323,4 +250,3 @@ class Server(BasicServer):
                 
         averaged_solution = (1 - self.beta) * self.latest_model + self.beta * averaged_solution
         return averaged_solution.detach()
-    

@@ -250,7 +250,7 @@ def get_data(options):
             celeba_generate()
         if data_settings['dirichlet']:
             save_path = f"data/celeba/split_data/sample_num={sample_num}-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
-            if options['fairness_type'] == 'subgroup':
+            if options['fairness_type'] == 'multiclass':
                  save_path = f"data/celeba/split_data/multiclass-sample_num={sample_num}-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
             options['data_save_path'] = save_path
             split_train_path = save_path + "train.npy"
@@ -272,9 +272,9 @@ def get_data(options):
                 elif data_settings['sensitive_attr'] == 'race':
                     sensitive_attr = 'Pale_Skin'
 
-                if options['fairness_type'] == 'groupwise':
+                if options['fairness_type'] == 'binary':
                     X, Y, A = celeba_data_processing(sensitive_attr, sample_num, multiclass=False)
-                elif options['fairness_type'] == 'subgroup':
+                elif options['fairness_type'] == 'multiclass':
                     X, Y, A = celeba_data_processing(sensitive_attr, sample_num, multiclass=True)
 
                 if data_settings.get('by sensitive', False):
@@ -389,7 +389,7 @@ def get_data(options):
     elif data_name == 'enem':
         if data_settings['dirichlet']:
             save_path = f"data/enem/split_data/num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
-            if options['fairness_type'] == 'subgroup':
+            if options['fairness_type'] == 'multiclass':
                 save_path = f"data/enem/split_data/multiclass-num_users={data_settings['num_users']}-sensitive_attr={data_settings['sensitive_attr']}-dirichlet={data_settings['alpha']}-by_sensitive={data_settings['by sensitive']}/"
             options['data_save_path'] = save_path
             split_data_path = save_path + "split_data.pkl"
@@ -400,9 +400,9 @@ def get_data(options):
                 options['data_exist'] = 1
             else:
                 mkdir(save_path)
-                if options['fairness_type'] == 'groupwise':
+                if options['fairness_type'] == 'binary':
                     X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=2)
-                elif options['fairness_type'] == 'subgroup':
+                elif options['fairness_type'] == 'multiclass':
                     X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=5)
                 
                 if data_settings.get('by sensitive', False):
@@ -438,9 +438,9 @@ def get_data(options):
                 options['data_exist'] = 1
             else:
                 mkdir(save_path)
-                if options['fairness_type'] == 'groupwise':
+                if options['fairness_type'] == 'binary':
                     X, A, Y = enem_process(data_settings['sensitive_attr'], n_classes=2)
-                elif options['fairness_type'] == 'subgroup':
+                elif options['fairness_type'] == 'multiclass':
                     raise ValueError(f'Heterogene partition not support multiclass!')
                 
                 partition= heterogene(X, A, Y, data_settings['num_users'])

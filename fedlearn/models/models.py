@@ -315,9 +315,9 @@ def ModelMapping(options):
         if model in ['logistic', '2nn', '1nn']:
             if criterion =='binary':
                 return {'input_shape': np.prod(options['num_shape']), 'num_class': 1}
-            elif criterion =='multiclass' and fairness_type == 'groupwise':
+            elif criterion =='multiclass' and fairness_type == 'binary':
                 return {'input_shape': np.prod(options['num_shape']), 'num_class': 2}
-            elif criterion =='multiclass' and fairness_type == 'subgroup':
+            elif criterion =='multiclass' and fairness_type == 'multiclass':
                 return {'input_shape': np.prod(options['num_shape']), 'num_class': 5}
         else:
             raise ValueError('{} doesnot support model {}!'.format(dataset, model))
@@ -351,4 +351,3 @@ def choose_model(options):
         return ResNet18(**modelconfig)
     else:
         raise ValueError("Not support model: {}!".format(model_name))
-    

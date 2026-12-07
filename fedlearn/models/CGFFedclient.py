@@ -1,11 +1,13 @@
 import numpy as np
 import time
 import torch
+from fedlearn.utils.fairness import confusion_fairness
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
 import torch.nn.functional as F
 import copy
+from fedlearn.models.calibration import Calibration
 from fedlearn.models.client import Client
 
 class CGFFedClient(Client):
@@ -46,20 +48,10 @@ class CGFFedClient(Client):
 
 
         self.ensemble_weight_global = 0.5
-        self.train_A_info = self.data_info['train_A_info']
-
-        self.class_num = len(list(self.Ylabel))
-        self.train_client_A_info = self.data_info['train_client_A_info'][self.cid]
-
-        self.p_a_k = {a: self.train_client_A_info[a] / self.data_info['train_num'] for a in self.Alabel}
-        self.p_k_given_a = {a: self.train_client_A_info[a] / self.train_A_info[a] for a in self.Alabel}
-
-        self.train_A_Y_info = self.data_info['train_A_Y_info']
-        self.train_client_A_Y_info = self.data_info['train_client_A_Y_info'][self.cid]
-        self.p_a_y_k = {a: {y: self.train_client_A_Y_info[a][y] / self.data_info['train_num'] for y in self.Ylabel} for a in self.Alabel}
-        self.p_a_y = {a:{y: self.train_A_Y_info[a][y] / self.data_info['train_num'] for y in self.Ylabel} for a in self.Alabel}
-        self.p_y_k = {y:sum([self.train_client_A_Y_info[a][y] for a in self.Alabel]) / self.data_info['train_num'] for y in self.Ylabel}
-        self.p_y= {y:sum([self.train_A_Y_info[a][y] for a in self.Alabel]) / self.data_info['train_num'] for y in self.Ylabel}
+        self.class_num = len(self.Ylabel)
+        self.calibration = Calibration(
+            self.data_info, self.cid, self.Alabel, self.Ylabel,
+            self.options['fairness_type'], self.fair_metric)
 
         self.ensemble_params_lr = self.options['ensemble_params_lr']
         self.dual_params_lr = self.options['dual_params_lr']
@@ -167,121 +159,7 @@ class CGFFedClient(Client):
         return (len(self.train_data), self.local_model), stats
     
     def get_cal_Matrix(self, lamb, mu):
-        if self.options['fairness_type'] == 'binary':
-            if self.fair_metric == 'DP':
-                assert len(lamb) == 2
-                assert len(mu) == 2
-                M_a_k = {a : torch.zeros(self.class_num, self.class_num) for a in self.Alabel}
-                D_g_k = {a: (2*a-1)*torch.tensor([[0, self.p_k_given_a[a]],
-                                                  [0, self.p_k_given_a[a]]]).clone() for a in self.Alabel}
-                D_l_k = {a: (2*a-1)*torch.tensor([[0, 1],
-                                                  [0, 1]]).clone() for a in self.Alabel}
-                for a in self.Alabel:
-                    M_a_k[a] = torch.eye(self.class_num, self.class_num) - 1 / float(self.p_a_k[a]) * (lamb[0] - lamb[1]) *  D_g_k[a] - 1 / float(self.p_a_k[a]) * (mu[0] - mu[1]) *  D_l_k[a]
-
-                # positive calibration
-                global_min = min([M.min().item() for M in M_a_k.values()])
-                if global_min < 0:
-                    shift = -global_min + 0.001
-                    for key, M in M_a_k.items():
-                        M_a_k[key] = M + shift
-                
-                # print(f'calibrated matrix: {M_a_k}')
-                return M_a_k
-            if self.fair_metric == 'EO':
-                assert lamb.shape == (2, 2)
-                assert mu.shape == (2, 2)
-                M_a_k = {a : torch.zeros(self.class_num, self.class_num) for a in self.Alabel}
-                # for Y = 1
-                D_g_k_1 = {a: (2*a-1)*torch.tensor([[0, 0                                ],
-                                                    [0, self.p_a_k[a] / self.p_a_y[a][1] ]]).clone() for a in self.Alabel}
-                # for Y = 0
-                D_g_k_2 = {a: (2*a-1)*torch.tensor([[0, self.p_a_k[a] / self.p_a_y[a][0] ],
-                                                    [0, 0                                ]]).clone() for a in self.Alabel}
-                
-                # for Y = 1
-                D_l_k_1 = {a: (2*a-1)*torch.tensor([[0, 0                                ],
-                                                    [0, self.p_a_k[a] / self.p_a_y_k[a][1] ]]).clone() for a in self.Alabel}
-                # for Y = 0
-                D_l_k_2 = {a: (2*a-1)*torch.tensor([[0, self.p_a_k[a] / self.p_a_y_k[a][0] ],
-                                                    [0, 0                                ]]).clone() for a in self.Alabel}
-                for a in self.Alabel:
-                    M_a_k[a] = ( torch.eye(self.class_num, self.class_num) - 1 / float(self.p_a_k[a]) * (lamb[0][0] - lamb[0][1]) *  D_g_k_1[a]
-                                                                           - 1 / float(self.p_a_k[a]) * (lamb[1][0] - lamb[1][1]) *  D_g_k_2[a]
-                                                                           - 1 / float(self.p_a_k[a]) * (mu[0][0] - mu[0][1]) *  D_l_k_1[a] 
-                                                                           - 1 / float(self.p_a_k[a]) * (mu[1][0] - mu[1][1]) *  D_l_k_2[a] )
-                
-                # positive calibration
-                global_min = min([M.min().item() for M in M_a_k.values()])
-                if global_min < 0:
-                    shift = -global_min + 0.001
-                    for key, M in M_a_k.items():
-                        M_a_k[key] = M + shift
-                
-                # print(f'calibrated matrix: {M_a_k}')
-                return M_a_k
-        if self.options['fairness_type'] == 'multiclass':
-            assert lamb[0].shape == (len(self.Alabel), len(self.Ylabel)) # lamb[0] = lamb_1, lamb[1] = lamb_2
-            assert mu[0].shape == (len(self.Alabel), len(self.Ylabel)) # mu[0] = mu_1, mu[1] = mu_2
-            if self.fair_metric == 'DP':
-                M_a_k = {a : torch.zeros(self.class_num, self.class_num) for a in self.Alabel}
-
-                D_g_k = {a_prime: {y: {aa: torch.zeros(self.class_num, self.class_num).clone() for aa in self.Alabel} for y in self.Ylabel} for a_prime in self.Alabel}
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        for aa in self.Alabel:
-                            D_g_k[a_prime][y][aa][:,y] = self.p_k_given_a[aa] - self.p_a_k[aa] if aa == a_prime else - self.p_a_k[aa]
-
-                D_l_k = {a_prime: {y: {aa: torch.zeros(self.class_num, self.class_num).clone() for aa in self.Alabel} for y in self.Ylabel} for a_prime in self.Alabel}
-
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        for aa in self.Alabel:
-                            D_l_k[a_prime][y][aa][:,y] = 1 - self.p_k_given_a[aa] if aa == a_prime else - self.p_k_given_a[aa]
-
-                for a in self.Alabel:
-                    M_a_k[a] = ( torch.eye(self.class_num, self.class_num) - 1 / float(self.p_a_k[a]) * sum((lamb[0][a_prime, y] - lamb[1][a_prime, y]) * D_g_k[a_prime][y][a] for a_prime in self.Alabel for y in self.Ylabel)
-                                                                           - 1 / float(self.p_a_k[a]) * sum((mu[0][a_prime, y]   - mu[1][a_prime, y])   * D_l_k[a_prime][y][a] for a_prime in self.Alabel for y in self.Ylabel))
-                
-                # positive calibration
-                global_min = min([M.min().item() for M in M_a_k.values()])
-                if global_min < 0:
-                    shift = -global_min + 0.001
-                    for key, M in M_a_k.items():
-                        M_a_k[key] = M + shift
-
-                # print(f'calibrated matrix: {M_a_k}')
-                return M_a_k
-            
-            elif self.fair_metric == 'EOP':
-                M_a_k = {a : torch.zeros(self.class_num, self.class_num) for a in self.Alabel}
-
-                D_g_k = {a_prime: {y: {aa: torch.zeros(self.class_num, self.class_num).clone() for aa in self.Alabel} for y in self.Ylabel} for a_prime in self.Alabel}
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        for aa in self.Alabel:
-                            D_g_k[a_prime][y][aa][y,y] = self.p_a_k[aa]/self.p_a_y[aa][y] - self.p_a_k[aa]/self.p_y[y] if aa == a_prime else - self.p_a_k[aa]/self.p_y[y]
-                
-                D_l_k = {a_prime: {y: {aa: torch.zeros(self.class_num, self.class_num).clone() for aa in self.Alabel} for y in self.Ylabel} for a_prime in self.Alabel}
-
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        for aa in self.Alabel:
-                            D_l_k[a_prime][y][aa][y,y] = self.p_a_k[aa]/self.p_a_y_k[aa][y] - self.p_a_k[aa]/self.p_y_k[y] if aa == a_prime else - self.p_a_k[aa]/self.p_y_k[y]
-                
-                for a in self.Alabel:
-                    M_a_k[a] = ( torch.eye(self.class_num, self.class_num) - 1 / float(self.p_a_k[a]) * sum((lamb[0][a_prime, y] - lamb[1][a_prime, y]) * D_g_k[a_prime][y][a] for a_prime in self.Alabel for y in self.Ylabel)
-                                                                           - 1 / float(self.p_a_k[a]) * sum((mu[0][a_prime, y]   - mu[1][a_prime, y])   * D_l_k[a_prime][y][a] for a_prime in self.Alabel for y in self.Ylabel))
-                
-                # positive calibration
-                global_min = min([M.min().item() for M in M_a_k.values()])
-                if global_min < 0:
-                    shift = -global_min + 0.001
-                    for key, M in M_a_k.items():
-                        M_a_k[key] = M + shift
-
-                # print(f'calibrated matrix: {M_a_k}')
-                return M_a_k
+        return self.calibration.matrices(lamb, mu, shift_nonnegative=True)
                 
             
     def get_calibrated_loss(self, model, M):
@@ -333,40 +211,27 @@ class CGFFedClient(Client):
         ## update local mu
         local_test = self.model_eval(self.train_dataloader, CFG=True)
         self.local_fair_confusion_matrix = local_test['local_confusion']
+        # Keep dual parameters unchanged for comparisons with no support.
+        disparities = local_test['local_fair_org']
         if self.options['fairness_type'] == 'binary':
-            if self.fair_metric == 'DP':
-                local_fair_measure = local_test['local_fair_org']['DP']
-                self.local_mu[0] += self.dual_params_lr * (local_fair_measure - self.local_fair_constraint)
-                self.local_mu[1] += self.dual_params_lr * (- local_fair_measure - self.local_fair_constraint)
-                self.local_mu = torch.clamp(self.local_mu, min=0.0, max=self.dual_params_bound)
-            if self.fair_metric == 'EO':
-                local_fair_measure = local_test['local_fair_org']['EO'] # local_EO_org = [local_EO_Y1,local_EO_Y0]
-
-                self.local_mu[0][0] += self.dual_params_lr * (local_fair_measure[0] - self.local_fair_constraint)
-                self.local_mu[0][1] += self.dual_params_lr * (- local_fair_measure[0] - self.local_fair_constraint)
-                # self.local_mu[0] = torch.clamp(self.local_mu[0], min=0.0, max=self.dual_params_bound)
-
-                self.local_mu[1][0] += self.dual_params_lr * (local_fair_measure[1] - self.local_fair_constraint)
-                self.local_mu[1][1] += self.dual_params_lr * (- local_fair_measure[1] - self.local_fair_constraint)
-                self.local_mu = torch.clamp(self.local_mu, min=0.0, max=self.dual_params_bound)
-        if self.options['fairness_type'] == 'multiclass':
-            if self.fair_metric == 'DP':
-                local_fair_measure = local_test['local_fair_org']['DP']
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        self.local_mu_1[a_prime][y] += self.dual_params_lr * (local_fair_measure[a_prime][y]- self.local_fair_constraint)
-                        self.local_mu_2[a_prime][y] += self.dual_params_lr * (- local_fair_measure[a_prime][y]- self.local_fair_constraint)
-                self.local_mu_1 = torch.clamp(self.local_mu_1, min=0.0, max=self.dual_params_bound)
-                self.local_mu_2 = torch.clamp(self.local_mu_2, min=0.0, max=self.dual_params_bound)
-            if self.fair_metric == 'EOP':
-                local_fair_measure = local_test['local_fair_org']['EOP']
-                for a_prime in self.Alabel:
-                    for y in self.Ylabel:
-                        self.local_mu_1[a_prime][y] += self.dual_params_lr * (local_fair_measure[a_prime][y]- self.local_fair_constraint)
-                        self.local_mu_2[a_prime][y] += self.dual_params_lr * (- local_fair_measure[a_prime][y]- self.local_fair_constraint)
-                self.local_mu_1 = torch.clamp(self.local_mu_1, min=0.0, max=self.dual_params_bound)
-                self.local_mu_2 = torch.clamp(self.local_mu_2, min=0.0, max=self.dual_params_bound)
-        # print(f'local mu of client {self.cid}: {self.local_mu}, local fair value: {local_fair_measure}')
+            values = ([disparities['DP']] if self.fair_metric == 'DP'
+                      else disparities['EO'])
+            for index, value in enumerate(values):
+                if not np.isfinite(value):
+                    continue
+                dual = self.local_mu if self.fair_metric == 'DP' else self.local_mu[index]
+                dual[0] += self.dual_params_lr * (value - self.local_fair_constraint)
+                dual[1] += self.dual_params_lr * (-value - self.local_fair_constraint)
+            self.local_mu.clamp_(min=0.0, max=self.dual_params_bound)
+        else:
+            for a in self.Alabel:
+                for y in self.Ylabel:
+                    value = disparities[self.fair_metric][a][y]
+                    if np.isfinite(value):
+                        self.local_mu_1[a, y] += self.dual_params_lr * (value - self.local_fair_constraint)
+                        self.local_mu_2[a, y] += self.dual_params_lr * (-value - self.local_fair_constraint)
+            self.local_mu_1.clamp_(min=0.0, max=self.dual_params_bound)
+            self.local_mu_2.clamp_(min=0.0, max=self.dual_params_bound)
 
         M_tensor = torch.stack([self.M_a_k[aa] for aa in self.Alabel], dim=0).to(self.device) # (a, m, m)
         
@@ -428,7 +293,6 @@ class CGFFedClient(Client):
         test_loss = test_acc = test_num = 0.0
         A_labels = list(self.data_info['A_info'].keys())
         Y_labels = list(self.data_info['Y_info'].keys())
-        A_sample_num = {a:0 for a in A_labels}
         local_fair_info = {A_label: {Y_label: {pred_y_label:0 for pred_y_label in Y_labels} for Y_label in Y_labels} for A_label in A_labels}
         
         with torch.no_grad():
@@ -476,62 +340,23 @@ class CGFFedClient(Client):
                 test_loss += loss.item() * y.size(0) # total loss, not average
                 test_acc += correct # total acc, not average
                 test_num += batch_size 
-                for a_temp in A_labels:
-                    A_sample_num[a_temp] +=torch.sum((A==a_temp)).cpu().detach()
-                    for y_temp in Y_labels:
-                        for pred_y in Y_labels:
-                            local_fair_info[a_temp][y_temp][pred_y] += torch.sum((predicted.unsqueeze(1) == pred_y) * (y==y_temp) * (A==a_temp)).cpu().detach()
-
-        # total = sum(v for d1 in local_fair_info.values() for d2 in d1.values() for v in d2.values())
-        # print(f"compare:{total==test_num}")
-        # print(f"local_fair_info:{local_fair_info}")
+                if local_fair:
+                    predicted_labels = predicted.reshape(-1)
+                    actual_labels, groups = y.reshape(-1), A.reshape(-1)
+                    for group in A_labels:
+                        for label in Y_labels:
+                            mask = (groups == group) & (actual_labels == label)
+                            for prediction in Y_labels:
+                                local_fair_info[group][label][prediction] += (
+                                    mask & (predicted_labels == prediction)
+                                ).sum().item()
 
         test_dict = {'loss': test_loss, 'acc': test_acc, 'num': test_num}
-        if local_fair == True:
-            if self.options['fairness_type'] == 'binary':
-                if "DP" in self.fairness_measure and "EO" in self.fairness_measure:
-                    assert len(A_labels) == 2
-                    assert len(Y_labels) == 2
-
-                    # negative to alignment A1 - A0 item
-                    local_DP_org = - (local_fair_info[0][0][1] + local_fair_info[0][1][1]) / A_sample_num[0] + (local_fair_info[1][0][1] + local_fair_info[1][1][1]) / A_sample_num[1]
-                    local_DP = torch.abs((local_fair_info[0][0][1] + local_fair_info[0][1][1]) / A_sample_num[0] - (local_fair_info[1][0][1] + local_fair_info[1][1][1]) / A_sample_num[1])
-                    
-                    # negative to alignment A1 - A0 item
-                    local_EO_Y1 = - (local_fair_info[0][1][1] / (local_fair_info[0][1][0] + local_fair_info[0][1][1]) - local_fair_info[1][1][1] / (local_fair_info[1][1][0] + local_fair_info[1][1][1]))
-                    local_EO_Y0 = - (local_fair_info[0][0][1] / (local_fair_info[0][0][0] + local_fair_info[0][0][1]) - local_fair_info[1][0][1] / (local_fair_info[1][0][0] + local_fair_info[1][0][1]))
-                    local_EO_org = [local_EO_Y1,local_EO_Y0]
-                    local_EO = torch.max(local_EO_Y1.abs(),local_EO_Y0.abs())
-                # elif self.mission == 'multiclass':
-
-                # DP_disp = torch.sum(self.val_score[self.val_data.A==0] >= post_threshold[0]) / self.N_0_c - torch.sum(self.val_score[self.val_data.A==1] >= post_threshold[1]) / self.N_1_c
-                # if val==True:
-                test_dict.update({'local_fair_measure':{'DP':float(local_DP),'EO':float(local_EO)}})
-                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
-                test_dict.update({'local_fair_org':{'DP':local_DP_org, 'EO': local_EO_org}})
-
-            if self.options['fairness_type'] == 'multiclass':
-                if "DP" in self.fairness_measure and "EOP" in self.fairness_measure:
-                    assert len(A_labels) >= 2
-                    assert len(Y_labels) > 2
-                    assert test_num == sum(A_sample_num.values())
-                    total_pred_Y_A = {a:{y: sum([local_fair_info[a][y_temp][y] for y_temp in Y_labels]) for y in Y_labels} for a in A_labels}
-                    # total_pred_Y = {y: sum(v for d1 in local_fair_info.values() for d2 in d1.values() for p, v in d2.items() if p == y) for y in Y_labels} #n_y
-                    total_pred_Y = {y: sum([local_fair_info[a_temp][y_temp][y] for y_temp in Y_labels for a_temp in A_labels]) for y in Y_labels} #n_y
-                    local_DP_org = {a: {y: total_pred_Y_A[a][y] / A_sample_num[a] - total_pred_Y[y]/test_num for y in Y_labels} for a in A_labels }
-                    local_DP = torch.max(torch.abs(torch.tensor([[local_DP_org[a][y] for y in Y_labels] for a in A_labels])))
-
-                    total_Y = {y: sum([local_fair_info[a_temp][y][pred_y] for a_temp in A_labels for pred_y in Y_labels]) for y in Y_labels}
-                    total_Y_pred_Y = {y: {pred_y: sum([local_fair_info[a][y][pred_y] for a in A_labels])  for pred_y in Y_labels} for y in Y_labels}
-                    total_Y_pred_Y_A = {a:{y: {pred_y: local_fair_info[a][y][pred_y] for pred_y in Y_labels} for y in Y_labels } for a in A_labels}
-                    total_Y_A = {a:{y: sum([local_fair_info[a][y][pred_y] for pred_y in Y_labels]) for y in Y_labels} for a in A_labels}
-                    local_EOP_org = {a: {y: total_Y_pred_Y_A[a][y][y] / total_Y_A[a][y] - total_Y_pred_Y[y][y]/total_Y[y] for y in Y_labels} for a in A_labels }
-                    local_EOP = torch.max(torch.abs(torch.tensor([[local_EOP_org[a][y] for y in Y_labels] for a in A_labels])))
-                
-                test_dict.update({'local_fair_measure':{'multi_DP':float(local_DP),'multi_EOP':float(local_EOP)}})
-                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
-                test_dict.update({'local_fair_org':{'DP':local_DP_org, 'EOP': local_EOP_org}})
-                # print(test_dict)
+        if local_fair:
+            measures, disparities = confusion_fairness(
+                local_fair_info, self.options['fairness_type'], A_labels, Y_labels)
+            test_dict.update(local_fair_measure=measures, local_confusion=local_fair_info,
+                             local_fair_org=disparities)
         return test_dict
 
     def local_eval(self, ensemble=False):
@@ -544,5 +369,3 @@ class CGFFedClient(Client):
             train_data_test = self.model_eval(self.train_dataloader, CFG=True)
             test_data_test  = self.model_eval(self.test_dataloader, CFG=True)
         return {'train':train_data_test, 'test':test_data_test}
-
-        

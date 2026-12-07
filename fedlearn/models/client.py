@@ -1,6 +1,7 @@
 import numpy as np
 import time
 import torch
+from fedlearn.utils.fairness import confusion_fairness
 import torch.nn as nn
 import torch.optim as optim
 from fedlearn.models.models import choose_model
@@ -695,7 +696,6 @@ class Client(object):
         test_loss = test_acc = test_num = 0.0
         A_labels = list(self.data_info['A_info'].keys())
         Y_labels = list(self.data_info['Y_info'].keys())
-        A_sample_num = {a:0 for a in A_labels}
         local_fair_info = {A_label: {Y_label: {pred_y_label:0 for pred_y_label in Y_labels} for Y_label in Y_labels} for A_label in A_labels}
         with torch.no_grad():
             for batch_data in dataLoader:
@@ -724,61 +724,23 @@ class Client(object):
                 test_loss += loss.item() * y.size(0) # total loss, not average
                 test_acc += correct # total acc, not average
                 test_num += batch_size 
-                for a_temp in A_labels:
-                    A_sample_num[a_temp] +=torch.sum((A==a_temp)).cpu().detach()
-                    for y_temp in Y_labels:
-                        for pred_y in Y_labels:
-                            local_fair_info[a_temp][y_temp][pred_y] += torch.sum((predicted.unsqueeze(1) == pred_y) * (y==y_temp) * (A==a_temp)).cpu().detach()
-
-        # total = sum(v for d1 in local_fair_info.values() for d2 in d1.values() for v in d2.values())
-        # print(f"compare:{total==test_num}")
-        # print(f"local_fair_info:{local_fair_info}")
+                if local_fair:
+                    predicted_labels = predicted.reshape(-1)
+                    actual_labels, groups = y.reshape(-1), A.reshape(-1)
+                    for group in A_labels:
+                        for label in Y_labels:
+                            mask = (groups == group) & (actual_labels == label)
+                            for prediction in Y_labels:
+                                local_fair_info[group][label][prediction] += (
+                                    mask & (predicted_labels == prediction)
+                                ).sum().item()
 
         test_dict = {'loss': test_loss, 'acc': test_acc, 'num': test_num}
-        if local_fair == True:
-            
-            if self.options['fairness_type'] == 'groupwise':
-                if "DP" in self.fairness_measure and "EO" in self.fairness_measure:
-                    assert len(A_labels) == 2
-                    assert len(Y_labels) == 2
-                    local_DP = torch.abs((local_fair_info[0][0][1] + local_fair_info[0][1][1]) / A_sample_num[0] - (local_fair_info[1][0][1] + local_fair_info[1][1][1]) / A_sample_num[1])
-                    
-                    local_EO_Y1 = torch.abs(local_fair_info[0][1][1] / sum([local_fair_info[0][1][pred_y] for pred_y in Y_labels]) - local_fair_info[1][1][1] / sum([local_fair_info[1][1][pred_y] for pred_y in Y_labels]))
-                    local_EO_Y0 = torch.abs(local_fair_info[0][0][1] / sum([local_fair_info[0][0][pred_y] for pred_y in Y_labels]) - local_fair_info[1][0][1] / sum([local_fair_info[1][0][pred_y] for pred_y in Y_labels]))
-                    local_EO = torch.max(local_EO_Y1,local_EO_Y0)
-                # elif self.mission == 'multiclass':
-
-                # DP_disp = torch.sum(self.val_score[self.val_data.A==0] >= post_threshold[0]) / self.N_0_c - torch.sum(self.val_score[self.val_data.A==1] >= post_threshold[1]) / self.N_1_c
-                # if val==True:
-                test_dict.update({'local_fair_measure':{'DP':float(local_DP),'EO':float(local_EO)}})
-                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
-            if self.options['fairness_type'] == 'subgroup':
-                if "DP" in self.fairness_measure and "EOP" in self.fairness_measure:
-                    assert len(A_labels) >= 2
-                    assert len(Y_labels) > 2
-                    assert test_num == sum(A_sample_num.values())
-                    total_pred_Y_A = {a:{y: sum(v for y_dict in local_fair_info[a].values() for p, v in y_dict.items() if p == y) for y in Y_labels} for a in A_labels}
-                    total_pred_Y = {y: sum(v for d1 in local_fair_info.values() for d2 in d1.values() for p, v in d2.items() if p == y) for y in Y_labels} #n_y
-                    local_DP_disp = [total_pred_Y_A[a][y] / A_sample_num[a] - total_pred_Y[y]/test_num for a in A_labels for y in Y_labels]
-                    local_DP = torch.max(torch.abs(torch.tensor(local_DP_disp)))
-
-                    total_Y = {y: sum([local_fair_info[a_temp][y][pred_y] for a_temp in A_labels for pred_y in Y_labels]) for y in Y_labels}
-                    total_Y_pred_Y = {y: {pred_y: sum([local_fair_info[a][y][pred_y] for a in A_labels])  for pred_y in Y_labels} for y in Y_labels}
-                    total_Y_pred_Y_A = {a:{y: {pred_y: local_fair_info[a][y][pred_y] for pred_y in Y_labels} for y in Y_labels } for a in A_labels}
-                    total_Y_A = {a:{y: sum([local_fair_info[a][y][pred_y] for pred_y in Y_labels]) for y in Y_labels} for a in A_labels}
-
-                    local_EOP_disp = [total_Y_pred_Y_A[a][y][y] / total_Y_A[a][y] - total_Y_pred_Y[y][y]/total_Y[y] for a in A_labels for y in Y_labels]
-                    local_EOP = torch.max(torch.abs(torch.tensor(local_EOP_disp)))
-
-                    # local_EO_Y1 = torch.abs(local_fair_info[0][1][1] / sum([local_fair_info[0][1][pred_y] for pred_y in Y_labels]) - local_fair_info[1][1][1] / sum([local_fair_info[1][1][pred_y] for pred_y in Y_labels]))
-                    # local_EO_Y0 = torch.abs(local_fair_info[0][0][1] / sum([local_fair_info[0][0][pred_y] for pred_y in Y_labels]) - local_fair_info[1][0][1] / sum([local_fair_info[1][0][pred_y] for pred_y in Y_labels]))
-                    # local_EO = torch.max(local_EO_Y1,local_EO_Y0)
-                # elif self.mission == 'multiclass':
-
-                # DP_disp = torch.sum(self.val_score[self.val_data.A==0] >= post_threshold[0]) / self.N_0_c - torch.sum(self.val_score[self.val_data.A==1] >= post_threshold[1]) / self.N_1_c
-                # if val==True:
-                test_dict.update({'local_fair_measure':{'multi_DP':float(local_DP),'multi_EOP':float(local_EOP)}})
-                test_dict.update({'local_confusion':local_fair_info})  # C^{a,k}
+        if local_fair:
+            measures, disparities = confusion_fairness(
+                local_fair_info, self.options['fairness_type'], A_labels, Y_labels)
+            test_dict.update(local_fair_measure=measures, local_confusion=local_fair_info,
+                             local_fair_org=disparities)
         return test_dict
 
     def local_eval(self):
@@ -787,5 +749,3 @@ class Client(object):
         # print(f"train_data_test:{train_data_test}")
         # print(f"test_data_test:{test_data_test}")
         return {'train':train_data_test, 'test':test_data_test}
-
-        

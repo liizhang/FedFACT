@@ -77,7 +77,7 @@ Example: Run fedavg and FedFACT with Adult.
 ```
 python main.py --algorithm fedavg --data adult --num_round 50 --local_lr 0.001
 
-python main.py --algorithm fedfactin --data adult --client 5 --fairness_constraints DP --global_constraints 0.01
+python main.py --algorithm fedfactin --data adult --num_users 5 --fairness_constraints DP --global_constraints 0.01
 ```
 
 **Important Arguments:**
@@ -90,6 +90,13 @@ This codebase supports both **in-processing** and **post-processing** methods fo
 - `local_constraints`: controls the target fairness level at the **local** level  
 
 For additional details on the configurable parameters, please refer to the annotations in `options.py`.
+
+On heterogeneous splits, DP compares observed sensitive groups. Binary EO
+compares groups separately for each true label and takes the maximum of the
+available gaps. Multiclass DP and EOP keep the group-to-population comparison
+for groups and labels with support. A local metric without a comparison is
+reported as `nan` and excluded from local aggregates. Global metrics pool
+counts first, including samples from clients with undefined local metrics.
 
 ## Citation
 
